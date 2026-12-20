@@ -1,0 +1,11 @@
+{
+  "name": "sealedsale-ops",
+  "private": true,
+  "type": "module",
+  "description": "Gate 2B: live BSC testnet run of SealedSale with real Zama KMS proofs",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@zama-fhe/sdk": "3.9.2",
+    "viem": "^2.58.4"
+  }
+}

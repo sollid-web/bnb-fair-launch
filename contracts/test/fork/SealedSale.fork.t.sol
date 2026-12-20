@@ -33,7 +33,8 @@ contract SealedSaleForkTest is TestFhevm {
     address constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
     uint64 constant CAP = 1_000e6;
-    uint256 constant RESERVE = 2.5 ether;
+    /// Liquidity reserve; override with RESERVE_WEI to check the exact Gate 2B deploy value against the live floor.
+    uint256 RESERVE;
     uint256 constant SALE_SUPPLY = 500_000 ether;
 
     SealedSale sale;
@@ -43,6 +44,7 @@ contract SealedSaleForkTest is TestFhevm {
 
     function setUp() public override {
         super.setUp();
+        RESERVE = vm.envOr("RESERVE_WEI", uint256(2.5 ether));
         fhevm.createSelectFork(getFhevmChain("testnet", "bnb_smart_chain_testnet"));
         require(block.chainid == 97, "not BSC testnet");
         creator = makeAccount("fork-creator");

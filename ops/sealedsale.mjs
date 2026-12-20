@@ -1,0 +1,268 @@
+// SealedSale Gate 2B operator script (BSC testnet, chain 97).
+// Keys live outside the repo in ~/.sealedsale/*.json (chmod 600) and are never printed or logged.
+// Every transaction hash is appended to ops/.state.json and printed with its BscScan link.
+//
+//   node sealedsale.mjs preflight [handle]   zero-cost: real KMS proof for an existing public handle,
+//                                            checked with FHE.checkSignatures in a deployless eth_call
+//   node sealedsale.mjs encrypt-check        zero-cost: real relayer input proof for an euint64
+//   node sealedsale.mjs buyers               create buyer-a / buyer-b test keys (addresses only are shown)
+//   node sealedsale.mjs balances             tBNB of deployer and buyers
+//   node sealedsale.mjs fund-buyers [tbnb]   deployer -> each buyer, gas money only (default 0.01)
+//   (deploy: forge script script/Deploy.s.sol, see contracts/script/Deploy.s.sol)
+//   node sealedsale.mjs bid <a|b> <usdc>     mint USDCMock, wrap to cUSDCMock, set operator, encrypt, bid
+//   node sealedsale.mjs close                after endTime; marks the encrypted total publicly decryptable
+//   node sealedsale.mjs reveal               relayer proof for the total -> revealTotal
+//   node sealedsale.mjs launch               launchOnFlap (live Flap Portal)
+//   node sealedsale.mjs request-claim <a|b>  marks the buyer's allocation decryptable (+ encrypted refund)
+//   node sealedsale.mjs claim <a|b>          relayer proof for the allocation -> claim
+//   node sealedsale.mjs status               sale state, handles, token, pool
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { createPublicClient, createWalletClient, http, encodeAbiParameters, encodeDeployData, parseAbi, parseEther, formatEther, decodeAbiParameters, getAddress } from "viem";
+import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
+import { bscTestnet as viemBsc } from "viem/chains";
+import { ZamaSDK, MemoryStorage } from "@zama-fhe/sdk";
+import { createConfig } from "@zama-fhe/sdk/viem";
+import { node } from "@zama-fhe/sdk/node";
+import { bscTestnet as zamaBsc } from "@zama-fhe/sdk/chains";
+
+const RPC = process.env.BSC_RPC ?? "https://bsc-testnet-rpc.publicnode.com";
+const CONTRACTS = new URL("../contracts/", import.meta.url);
+
+// The SDK's bscTestnet preset points at an RPC this environment cannot reach; override it.
+const fheChain = { ...zamaBsc, network: RPC };
+const chain = { ...viemBsc, rpcUrls: { default: { http: [RPC] } } };
+export const publicClient = createPublicClient({ chain, transport: http(RPC) });
+
+export function sdkFor(account) {
+  const walletClient = createWalletClient({ account, chain, transport: http(RPC) });
+  return new ZamaSDK(createConfig({
+    chains: [fheChain],
+    publicClient,
+    walletClient,
+    storage: new MemoryStorage(),
+    relayers: { [fheChain.id]: node() },
+  }));
+}
+
+function artifact(path) {
+  return JSON.parse(readFileSync(new URL(path, CONTRACTS), "utf8"));
+}
+
+const KMS_ERRORS = { "0x6475522d": "KMSInvalidSigner", "0xcf6c44e9": "InvalidKMSSignatures", "0xa9c7f24c": "KMSSignatureThresholdNotReached", "0x5704836e": "KMSZeroSignature" };
+
+// Runs FHE.checkSignatures(handles, cleartexts, proof) on chain 97 without deploying anything.
+async function kmsCheck(handles, abiEncodedCleartexts, decryptionProof) {
+  const a = artifact("out/KmsProofCheck.sol/KmsProofCheck.json");
+  const data = encodeDeployData({ abi: a.abi, bytecode: a.bytecode.object, args: [handles, abiEncodedCleartexts, decryptionProof] });
+  try {
+    await publicClient.call({ data });
+    return { ok: true };
+  } catch (e) {
+    let d = e; while (d && !d.data && d.cause) d = d.cause;
+    const raw = typeof d?.data === "string" ? d.data : d?.data?.data;
+    return { ok: false, reason: raw ? `${KMS_ERRORS[raw.slice(0, 10)] ?? "revert"} ${raw.slice(0, 10)}` : (e.shortMessage ?? e.message).split("\n")[0] };
+  }
+}
+
+async function preflight() {
+  // SealedRate job 2 (0xbd076E72...) bestRate: euint64 marked publicly decryptable on BSC testnet.
+  const handle = process.argv[3] ?? "0xad3b9ef13c215bf33688a4546e3139ad04eb230ee8ff00000000000000610500";
+  const sdk = sdkFor(privateKeyToAccount(generatePrivateKey())); // ephemeral, unfunded, never stored
+  console.log("relayer:", fheChain.relayerUrl, " rpc:", RPC, " block:", await publicClient.getBlockNumber());
+  console.log("handle:", handle);
+
+  const t0 = Date.now();
+  const r = await sdk.decryption.decryptPublicValues([handle]);
+  console.log(`decryptPublicValues: ${Date.now() - t0} ms`);
+  console.log("  clear value          :", String(r.clearValues[handle] ?? Object.values(r.clearValues)[0]));
+  console.log("  abiEncodedClearValues:", r.abiEncodedClearValues);
+  console.log("  decryptionProof bytes:", (r.decryptionProof.length - 2) / 2);
+
+  const good = await kmsCheck([handle], r.abiEncodedClearValues, r.decryptionProof);
+  console.log("FHE.checkSignatures (real proof)    :", good.ok ? "PASS" : `FAIL ${good.reason}`);
+
+  const clear = BigInt(r.abiEncodedClearValues);
+  const tampered = encodeAbiParameters([{ type: "uint256" }], [clear + 1n]);
+  const bad = await kmsCheck([handle], tampered, r.decryptionProof);
+  console.log("FHE.checkSignatures (cleartext + 1) :", bad.ok ? "UNEXPECTED PASS" : `REVERTS as expected (${bad.reason})`);
+
+  if (!good.ok || bad.ok) process.exit(1);
+  console.log("PREFLIGHT PASS");
+}
+
+// ── Keys and state ──────────────────────────────────────────────────────────
+const KEYDIR = `${homedir()}/.sealedsale`;
+const STATE = new URL(".state.json", import.meta.url);
+const EXPLORER = "https://testnet.bscscan.com";
+
+function loadAccount(name) {
+  const f = `${KEYDIR}/${name}.json`;
+  if (!existsSync(f)) throw new Error(`missing key file ${f} (run: node sealedsale.mjs buyers)`);
+  const j = JSON.parse(readFileSync(f, "utf8"));
+  return privateKeyToAccount((Array.isArray(j) ? j[0] : j).private_key);
+}
+const who = (x) => ({ a: "buyer-a", b: "buyer-b", deployer: "deployer" })[x] ?? (() => { throw new Error(`unknown wallet ${x}`); })();
+
+function state() { return existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { txs: [] }; }
+function saveState(s) { writeFileSync(STATE, JSON.stringify(s, null, 2) + "\n"); }
+
+function saleAddress() {
+  const s = state();
+  if (s.sale) return s.sale;
+  const f = new URL("broadcast/Deploy.s.sol/97/run-latest.json", CONTRACTS);
+  if (!existsSync(f)) throw new Error("no deployment found (contracts/broadcast/Deploy.s.sol/97/run-latest.json)");
+  const run = JSON.parse(readFileSync(f, "utf8"));
+  const tx = run.transactions.find((t) => t.contractName === "SealedSale" && t.transactionType === "CREATE");
+  s.sale = getAddress(tx.contractAddress);
+  s.deployTx = tx.hash;
+  saveState(s);
+  return s.sale;
+}
+
+const SALE_ABI = artifact("out/SealedSale.sol/SealedSale.json").abi;
+const CUSDC = "0xbD875FBC6048461f703691793049Da082CeF9e78";
+const USDC = "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC";
+const ERC20_ABI = parseAbi([
+  "function mint(address to, uint256 amount)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function balanceOf(address) view returns (uint256)",
+]);
+const CUSDC_ABI = parseAbi([
+  "function wrap(address to, uint256 amount)",
+  "function setOperator(address operator, uint48 until)",
+  "function isOperator(address holder, address spender) view returns (bool)",
+]);
+
+async function send(step, account, req) {
+  const wallet = createWalletClient({ account, chain, transport: http(RPC) });
+  const { request } = await publicClient.simulateContract({ account, ...req });
+  const hash = await wallet.writeContract(request);
+  const rc = await publicClient.waitForTransactionReceipt({ hash });
+  const s = state();
+  s.txs.push({ step, from: account.address, hash, block: Number(rc.blockNumber), gasUsed: Number(rc.gasUsed), status: rc.status });
+  saveState(s);
+  console.log(`${rc.status === "success" ? "ok " : "REVERTED"} ${step}  ${EXPLORER}/tx/${hash}  gas ${rc.gasUsed}`);
+  if (rc.status !== "success") process.exit(1);
+  return rc;
+}
+
+const read = (functionName, args = []) => publicClient.readContract({ address: saleAddress(), abi: SALE_ABI, functionName, args });
+const STAGES = ["Open", "Closed", "Revealed", "Launched", "Failed"];
+
+// Relayer public decryption of one handle, checked locally against the KMS before any gas is spent.
+async function provenValue(handle) {
+  const sdk = sdkFor(privateKeyToAccount(generatePrivateKey()));
+  const r = await sdk.decryption.decryptPublicValues([handle]);
+  const chk = await kmsCheck([handle], r.abiEncodedClearValues, r.decryptionProof);
+  if (!chk.ok) throw new Error(`relayer proof failed the KMS check: ${chk.reason}`);
+  return { value: BigInt(r.abiEncodedClearValues), abi: r.abiEncodedClearValues, proof: r.decryptionProof };
+}
+
+// ── Subcommands ─────────────────────────────────────────────────────────────
+async function encryptCheck() {
+  const acct = privateKeyToAccount(generatePrivateKey());
+  const target = "0x000000000000000000000000000000000000dEaD";
+  const r = await sdkFor(acct).encrypt({ values: [{ type: "euint64", value: 123n }], contractAddress: target, userAddress: acct.address });
+  console.log("encrypted handle:", r.encryptedValues[0], " inputProof bytes:", (r.inputProof.length - 2) / 2);
+  console.log("ENCRYPT CHECK PASS");
+}
+
+async function buyers() {
+  mkdirSync(KEYDIR, { recursive: true, mode: 0o700 });
+  for (const n of ["buyer-a", "buyer-b"]) {
+    const f = `${KEYDIR}/${n}.json`;
+    if (!existsSync(f)) {
+      const pk = generatePrivateKey();
+      writeFileSync(f, JSON.stringify([{ address: privateKeyToAccount(pk).address, private_key: pk }]), { mode: 0o600 });
+    }
+    console.log(n, loadAccount(n).address);
+  }
+}
+
+async function balances() {
+  for (const n of ["deployer", "buyer-a", "buyer-b"]) {
+    if (!existsSync(`${KEYDIR}/${n}.json`)) continue;
+    const a = loadAccount(n).address;
+    console.log(n.padEnd(8), a, formatEther(await publicClient.getBalance({ address: a })), "tBNB");
+  }
+}
+
+async function fundBuyers() {
+  const amount = parseEther(process.argv[3] ?? "0.01");
+  const dep = loadAccount("deployer");
+  const wallet = createWalletClient({ account: dep, chain, transport: http(RPC) });
+  for (const n of ["buyer-a", "buyer-b"]) {
+    const to = loadAccount(n).address;
+    const hash = await wallet.sendTransaction({ to, value: amount });
+    const rc = await publicClient.waitForTransactionReceipt({ hash });
+    const s = state(); s.txs.push({ step: `fund ${n}`, from: dep.address, hash, block: Number(rc.blockNumber), status: rc.status }); saveState(s);
+    console.log(`ok fund ${n} ${formatEther(amount)} tBNB  ${EXPLORER}/tx/${hash}`);
+  }
+}
+
+async function bid() {
+  const name = who(process.argv[3]);
+  const amount = BigInt(Math.round(Number(process.argv[4]) * 1e6)); // 6 decimals
+  if (!(amount > 0n)) throw new Error("usage: bid <a|b> <usdc amount>");
+  const acct = loadAccount(name);
+  const sale = saleAddress();
+  await send(`${name} mint USDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "mint", args: [acct.address, amount] });
+  await send(`${name} approve cUSDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "approve", args: [CUSDC, amount] });
+  await send(`${name} wrap to cUSDCMock`, acct, { address: CUSDC, abi: CUSDC_ABI, functionName: "wrap", args: [acct.address, amount] });
+  const until = Math.floor(Date.now() / 1000) + 2 * 86400;
+  await send(`${name} setOperator(sale)`, acct, { address: CUSDC, abi: CUSDC_ABI, functionName: "setOperator", args: [sale, until] });
+  const enc = await sdkFor(acct).encrypt({ values: [{ type: "euint64", value: amount }], contractAddress: sale, userAddress: acct.address });
+  await send(`${name} bid (encrypted)`, acct, { address: sale, abi: SALE_ABI, functionName: "bid", args: [enc.encryptedValues[0], enc.inputProof] });
+  console.log(`${name} bid handle:`, await read("bidHandle", [acct.address]));
+}
+
+async function close() {
+  await send("close", loadAccount("deployer"), { address: saleAddress(), abi: SALE_ABI, functionName: "close" });
+  console.log("stage:", STAGES[await read("stage")], " total handle:", await read("totalDemandHandle"));
+}
+
+async function reveal() {
+  const h = await read("totalDemandHandle");
+  const p = await provenValue(h);
+  console.log("relayer total:", Number(p.value) / 1e6, "cUSDC (KMS proof verified off-chain)");
+  await send("revealTotal", loadAccount("deployer"), { address: saleAddress(), abi: SALE_ABI, functionName: "revealTotal", args: [p.abi, p.proof] });
+  console.log("stage:", STAGES[await read("stage")], " totalDemand:", Number(await read("totalDemand")) / 1e6);
+}
+
+async function launch() {
+  await send("launchOnFlap", loadAccount("deployer"), { address: saleAddress(), abi: SALE_ABI, functionName: "launchOnFlap" });
+  console.log("token:", await read("token"), " pool:", await read("pool"));
+}
+
+async function requestClaim() {
+  const name = who(process.argv[3]);
+  await send(`${name} requestClaim`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "requestClaim" });
+  console.log(`${name} alloc handle:`, await read("allocHandle", [loadAccount(name).address]));
+}
+
+async function claim() {
+  const name = who(process.argv[3]);
+  const buyer = loadAccount(name).address;
+  const p = await provenValue(await read("allocHandle", [buyer]));
+  console.log(`${name} allocation units:`, p.value, "(KMS proof verified off-chain)");
+  await send(`${name} claim`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "claim", args: [buyer, p.abi, p.proof] });
+  const token = await read("token");
+  console.log(`${name} token balance:`, formatEther(await publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: "balanceOf", args: [buyer] })));
+}
+
+async function status() {
+  const sale = saleAddress();
+  const out = { sale, stage: STAGES[await read("stage")], bidders: await read("bidderCount"), endTime: new Date(Number(await read("endTime")) * 1000).toISOString() };
+  for (const f of ["totalDemand", "token", "pool", "liquidityReserve"]) out[f] = String(await read(f));
+  out.totalDemandHandle = await read("totalDemandHandle");
+  console.log(out);
+}
+
+const cmds = {
+  preflight, "encrypt-check": encryptCheck, buyers, balances, "fund-buyers": fundBuyers,
+  bid, close, reveal, launch, "request-claim": requestClaim, claim, status,
+};const cmd = process.argv[2];
+if (!cmds[cmd]) { console.error(`usage: node sealedsale.mjs <${Object.keys(cmds).join("|")}>`); process.exit(2); }
+// The SDK keeps worker threads alive after a call, so exit explicitly once the command is done.
+try { await cmds[cmd](); process.exit(0); } catch (e) { console.error("ERROR:", e.shortMessage ?? e.message); process.exit(1); }

@@ -17,7 +17,7 @@ Every claim below is marked **VERIFIED** (we ran it or read it on-chain), **SOUR
 |---|---|---|
 | Portal is live on chain 97 | VERIFIED | `0x000042108465206185A077Edc3F3fd2b49060000`, `version()` = v1.3.0, `SALT_LOCK_FEE` = 0.005 tBNB |
 | Creation is open on testnet | VERIFIED | `featureFlags()` = 0 (bit 0 = paused). Flap's own fork base notes "BNB Testnet is open" |
-| A plain contract (not a Portal-recorded Launcher, no factory enablement) can lock a salt and launch | VERIFIED (fork) | `spikes/test/DirectLaunchFork.t.sol` PASS, no privileged calls: 2.5 / 3 / 5 tBNB launched token + pool; 0.1 and 1 tBNB reverted `0xa32ef056` (USD value below floor 750e18). **Floor ≈ $750 ≈ 1.25 tBNB** at the Portal's $600/tBNB price (time-dependent; ZeroBook observed $1,500 at an earlier block) |
+| A plain contract (not a Portal-recorded Launcher, no factory enablement) can lock a salt and launch | VERIFIED (fork) | `spikes/test/DirectLaunchFork.t.sol` PASS, no privileged calls: 2.5 / 3 / 5 tBNB launched token + pool; 0.1 and 1 tBNB reverted `0xa32ef056` (USD value below floor 750e18). **Floor ≈ $750 ≈ 1.25 tBNB** at the Portal's $600/tBNB price (admin-configurable; ZeroBook observed $1,500 at an earlier block). **Re-measured before Gate 2B (block ≈149.66M): floor = $1,500 = 2.5 tBNB**: 2.49 tBNB reverts, 2.50 passes |
 | A real Launcher (via `newLauncher`) needs Flap to enable our factory | SOURCE | `IPortal.setLauncherFactoryMultiplier` is admin-only; ZeroBook README: "No factory has been enabled externally" |
 | **Decision**: ship the sale contract as a `LauncherBase` contract deployed directly (launches as a plain caller, works today), plus a `LauncherFactory` wrapper Flap can enable later | Proposed | Isolates the external dependency; live demo never waits on Flap |
 
@@ -40,5 +40,5 @@ Every claim below is marked **VERIFIED** (we ran it or read it on-chain), **SOUR
 ## E. Blockers that need the user
 1. Ask organizers: multi-track eligibility; Four.meme deadline.
 2. Read the OpenFour Builder Guide (Notion) and paste the requirements.
-3. Fund a **fresh testnet-only** wallet with **≥ 2 tBNB** (1.25+ for the pool, plus salt fee and gas) for the live Flap launch.
+3. Fund a **fresh testnet-only** wallet with **≈ 2.65 tBNB** (2.6 for the pool, 0.005 salt fee, gas; superseded figure after the floor re-measurement) for the live Flap launch.
 4. The "SealedLaunch — Live Demo" reference: I could not find it on HackQuest or in your artifacts. Send the link to compare judge flows.

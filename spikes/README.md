@@ -8,6 +8,6 @@ forge test -vv
 ```
 
 - `ForkSpike.t.sol`: Zama FHE on a fork of BSC testnet. It covers encrypted inputs, refused decryption before reveal, a public reveal checked on-chain with `FHE.checkSignatures`, and rejection of a forged value. It also reads the live Flap Portal and cUSDCMock.
-- `DirectLaunchFork.t.sol`: a plain contract (no Flap factory enablement, no privileged calls) launches on the live Flap Portal fork. Below the liquidity floor (~1.25 tBNB) it reverts.
+- `DirectLaunchFork.t.sol`: a plain contract (no Flap factory enablement, no privileged calls) launches on the live Flap Portal fork. Below the liquidity floor (was ~1.25 tBNB, re-measured at 2.5 tBNB before Gate 2B; Flap admins set it) it reverts.
 
 Foundry 1.5.1, solc 0.8.27. Results as of BSC testnet block ~149.57M.
