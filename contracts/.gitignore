@@ -1,0 +1,6 @@
+dependencies/@*/
+dependencies/forge-std-*/
+out/
+cache/
+broadcast/*/31337/
+.env

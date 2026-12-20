@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.27;
+
+import {TestFhevm} from "@fhevm/forge/TestFhevm.sol";
+import {euint64, externalEuint64} from "encrypted-types/EncryptedTypes.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
+import {SealedSale} from "src/SealedSale.sol";
+import {IPortal} from "src/flap/IPortal.sol";
+import {FlapSalt} from "script/FlapSalt.sol";
+
+interface IUSDCMock {
+    function mint(address to, uint256 amount) external;
+    function approve(address spender, uint256 amount) external returns (bool);
+}
+
+interface IWrapper {
+    function wrap(address to, uint256 amount) external returns (bytes32);
+    function confidentialTotalSupply() external view returns (euint64);
+}
+
+interface IERC20Balance {
+    function balanceOf(address) external view returns (uint256);
+}
+
+/// Gate 2A fork test: the whole flow against the LIVE Flap Portal v1.3.0 and the LIVE cUSDCMock on a fork of
+/// BSC testnet (chain 97). No privileged calls, no mocks. FHE runs on the fhevm-forge cleartext stack, which
+/// keeps the real Zama contracts' storage but registers test KMS signers (the live KMS is Gate 2B).
+contract SealedSaleForkTest is TestFhevm {
+    IPortal constant PORTAL = IPortal(0x000042108465206185A077Edc3F3fd2b49060000);
+    IERC7984 constant CUSDC = IERC7984(0xbD875FBC6048461f703691793049Da082CeF9e78);
+    IUSDCMock constant USDC = IUSDCMock(0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC);
+    address constant DEAD = 0x000000000000000000000000000000000000dEaD;
+
+    uint64 constant CAP = 1_000e6;
+    uint256 constant RESERVE = 2.5 ether;
+    uint256 constant SALE_SUPPLY = 500_000 ether;
+
+    SealedSale sale;
+    Account creator;
+    Account alice;
+    Account bob;
+
+    function setUp() public override {
+        super.setUp();
+        fhevm.createSelectFork(getFhevmChain("testnet", "bnb_smart_chain_testnet"));
+        require(block.chainid == 97, "not BSC testnet");
+        creator = makeAccount("fork-creator");
+        alice = makeAccount("fork-alice");
+        bob = makeAccount("fork-bob");
+
+        // forkUnknown: cUSDCMock's encrypted total supply was computed by the live coprocessor before the fork, so
+        // the test stack has no plaintext for it and `wrap` (which adds to it) cannot run. Ground truth: the
+        // ERC-7984 wrapper (rate = 1) backs its supply 1:1 with the USDCMock it holds, minus pending unwraps.
+        // `wrap` only uses the supply for an overflow check at 2^64, so this value cannot change any assertion.
+        euint64 supply = IWrapper(address(CUSDC)).confidentialTotalSupply();
+        if (!hasPlaintext(supply)) {
+            forkUnknown(supply, uint64(IERC20Balance(address(USDC)).balanceOf(address(CUSDC))));
+        }
+    }
+
+    function _deploy(uint64 minRaise) internal {
+        SealedSale.Params memory p = SealedSale.Params({
+            paymentToken: CUSDC,
+            portal: PORTAL,
+            cap: CAP,
+            minRaise: minRaise,
+            minBidders: 2,
+            duration: 10 minutes,
+            saleSupply: SALE_SUPPLY,
+            poolSupply: 500_000 ether,
+            salt: FlapSalt.mine(address(PORTAL), uint256(minRaise)),
+            name: "Sealed Fork",
+            symbol: "SFORK",
+            meta: ""
+        });
+        vm.deal(creator.addr, 10 ether);
+        vm.startPrank(creator.addr);
+        sale = new SealedSale{value: PORTAL.SALT_LOCK_FEE() + RESERVE}(p);
+        vm.stopPrank();
+    }
+
+    /// Real testnet onboarding: mint USDCMock (open mint) → wrap into cUSDCMock → make the sale an operator.
+    function _onboardAndBid(Account memory who, uint64 amount) internal {
+        vm.startPrank(who.addr);
+        USDC.mint(who.addr, amount);
+        USDC.approve(address(CUSDC), amount);
+        IWrapper(address(CUSDC)).wrap(who.addr, amount);
+        CUSDC.setOperator(address(sale), uint48(block.timestamp + 1 days));
+        vm.stopPrank();
+        (externalEuint64 enc, bytes memory proof) = encryptUint64(amount, address(sale), who.addr);
+        vm.startPrank(who.addr);
+        sale.bid(enc, proof);
+        vm.stopPrank();
+    }
+
+    function _bal(Account memory who) internal returns (uint64) {
+        return decrypt(CUSDC.confidentialBalanceOf(who.addr), address(CUSDC), who.key);
+    }
+
+    function _revealAndLaunch() internal returns (uint64 total) {
+        vm.warp(sale.endTime());
+        sale.close();
+        bytes memory proof;
+        (total, proof) = decryptPublicWithSignatures(sale.totalDemandHandle());
+        sale.revealTotal(abi.encode(total), proof);
+        sale.launchOnFlap();
+    }
+
+    function _claim(Account memory who) internal returns (uint256) {
+        vm.startPrank(who.addr);
+        sale.requestClaim();
+        vm.stopPrank();
+        (uint64 units, bytes memory proof) = decryptPublicWithSignatures(sale.allocHandle(who.addr));
+        sale.claim(who.addr, abi.encode(units), proof);
+        return IERC20(sale.token()).balanceOf(who.addr);
+    }
+
+    function test_fork_oversubscribed_bidRevealLaunchClaimRefund() public {
+        _deploy(500e6);
+        _onboardAndBid(alice, 1_200e6);
+        _onboardAndBid(bob, 800e6);
+        assertEq(_bal(alice), 0, "bid left alice's confidential balance");
+
+        uint64 total = _revealAndLaunch();
+        assertEq(total, 2_000e6);
+
+        address token = sale.token();
+        assertEq(uint16(uint160(token)), 0x7777, "Flap vanity token address");
+        assertGt(token.code.length, 0, "token deployed by the live Portal");
+        assertTrue(sale.pool() != address(0), "pool created");
+        assertEq(IERC20(token).balanceOf(address(sale)), SALE_SUPPLY, "sale allocation received via Flap callback");
+        assertEq(_bal(creator), CAP, "creator proceeds, confidential transfer");
+
+        assertEq(_claim(alice), 300_000 ether, "alice pro-rata tokens");
+        assertEq(_claim(bob), 200_000 ether, "bob pro-rata tokens");
+        assertEq(_bal(alice), 600e6, "alice confidential refund");
+        assertEq(_bal(bob), 400e6, "bob confidential refund");
+        assertEq(IERC20(token).balanceOf(address(sale)), 0);
+    }
+
+    function test_fork_undersubscribed_burnsUnsoldThroughTaxToken() public {
+        _deploy(500e6);
+        _onboardAndBid(alice, 300e6);
+        _onboardAndBid(bob, 400e6);
+        _revealAndLaunch();
+        assertEq(IERC20(sale.token()).balanceOf(DEAD), 150_000 ether, "unsold burned");
+        assertEq(_claim(alice), 150_000 ether);
+        assertEq(_claim(bob), 200_000 ether);
+        assertEq(_bal(creator), 700e6);
+    }
+}

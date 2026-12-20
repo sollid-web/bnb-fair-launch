@@ -1,39 +1,54 @@
-# Design: confidentiality spec (draft for approval, no code yet)
+# Design: SealedSale (as built, Phase 2)
 
-## Mechanism: one sale type only
-**Fixed-price sealed sale with pro-rata fill.** Price per token is public. Each buyer's spend is encrypted. If demand exceeds supply, everyone is filled pro-rata at the same price. No Dutch auction, no price discovery and no custom tokenomics. Uniform price falls out of the design, and a "highest bidder" leak can't occur.
+Contract: `contracts/src/SealedSale.sol`. Tests: `contracts/test/`. Results: `docs/TEST_RESULTS.md`.
 
-## Who sees what
-| Data | During sale | After close | Who can decrypt |
+## Mechanism (one only)
+**Fixed-price sealed sale with pro-rata fill.**
+- Price = `cap / saleSupply`, public.
+- Each buyer's spend is an encrypted cUSDCMock amount (ERC-7984).
+- If total demand > cap, every buyer is filled pro-rata at the same price.
+- If total demand is between `minRaise` and `cap`, everyone is filled 100% and unsold sale tokens are burned.
+- Below `minRaise`, or with fewer than `minBidders` buyers, the sale fails and everyone gets a full encrypted refund.
+
+## Who can see what
+| Data | Before close | After close | Who can decrypt |
 |---|---|---|---|
-| Each buyer's spend (cUSDCMock) | Encrypted (`euint64`, ERC-7984 transfer) | Encrypted | The buyer only (user decryption via `FHE.allow`) |
-| Total demand | Encrypted | **Public** (one public decryption, KMS proof checked on-chain) | Everyone, after `close()` |
-| Fill ratio, launch go/no-go | n/a | Public, computed from the revealed total | Everyone |
-| Buyer's refund (unfilled part) | n/a | Encrypted, paid as a confidential cUSDCMock transfer, **never decrypted** | The buyer only |
-| Buyer's token allocation | n/a | Made public **only when that buyer claims** (launched token is a public ERC-20) | Everyone, at claim time |
-| Addresses, timing, number of bids | Public (chain metadata) | Public | Everyone |
+| A buyer's bid | Encrypted | Encrypted | **That buyer only** (`FHE.allow(bid, buyer)`). Creator, deployer, other buyers and the public have no ACL access. Tested in `test_onlyTheBuyerCanDecryptTheirBid` |
+| Running total | Encrypted, contract-only | **Public**, once | Zama KMS threshold decryption; accepted only with a KMS proof (`FHE.checkSignatures`) against the stored handle |
+| Refund (oversubscribed) | n/a | Sent as an **encrypted** ERC-7984 transfer, never decrypted on-chain | Buyer |
+| Token allocation | n/a | Public when that buyer claims (launched token is a public ERC-20) | Everyone |
+| Addresses, timing, bidder count | Public | Public | Everyone |
 
-## Decryption path
-Settlement uses **public decryption** (Zama KMS threshold network via `relayer.testnet.zama.org`). It never uses a trusted operator: no party, including us, can read a bid before close.
-`close()` → `FHE.makePubliclyDecryptable(totalDemand)` → anyone fetches `(clear, proof)` off-chain → `settle(clear, proof)` checks `FHE.checkSignatures` against the **stored** handle and advances the stage once.
-Per-buyer claim works the same way: `requestClaim()` marks that buyer's allocation decryptable, then `claim(clear, proof)`.
+### Two caveats stated precisely (no hand-waving)
+1. **A refund is not decrypted, but it can be derived once the buyer claims.** When oversubscribed, allocation ∝ bid. So the public allocation plus the public total reveal the bid, and the refund, at claim time. What FHE buys us is that nothing is visible **before launch**, which is when sniping and copy-trading happen. Hiding post-launch holdings would need a confidential wrapper of the launched token; that's out of scope.
+2. **`minBidders` cannot stop sybils.** Bids may be encrypted zeros (indistinguishable on-chain), so an attacker can add zero-bid wallets to reach `minBidders` and get a lone real bid revealed as the total. `minBidders` only protects against accidentally small crowds.
 
-## Flow (exactly four user steps)
-1. **Bid**: encrypt amount in browser → `bid(encAmount, proof)`; contract pulls cUSDCMock with `confidentialTransferFrom` and credits the **amount actually transferred**.
-2. **Close & reveal**: after the deadline, `close()`, then `settle(total, proof)`.
-3. **Launch**: if `total ≥ minRaise` (public, after reveal) → contract calls Flap `launchTaxTokenV2` with creator-seeded tBNB liquidity (≥ floor) and keeps the sale allocation of the supply. Otherwise the stage becomes `Failed`.
-4. **Claim / refund**: buyers claim tokens (allocation = `spend × saleTokens / max(total, cap)` via `FHE.mulDiv` with the plaintext divisor) and get the encrypted unfilled remainder back. If `Failed`, full encrypted refund.
+## Decryption (why some flows are two transactions)
+Zama decryption is asynchronous: a handle is marked publicly decryptable in tx 1, the value and KMS proof are fetched off-chain from `relayer.testnet.zama.org`, and they are submitted in tx 2. So the requested flows map to:
 
-## Known leaks (stated, not hidden)
-- With very few buyers, the revealed total ≈ an individual spend. Mitigation: `minBidders` before `close()` is allowed (bid count is public anyway).
-- Claiming reveals that buyer's allocation, and so their spend when oversubscribed. Sniping protection holds because nothing is visible until launch.
-- Wrapping/unwrapping USDCMock ↔ cUSDCMock at the edges is public.
+| Requested flow | Calls | Who |
+|---|---|---|
+| 1. bid | `bid(encAmount, proof)` (after `cUSDCMock.setOperator(sale, until)`) | Buyer |
+| 2. close & reveal total | `close()` → off-chain public decrypt → `revealTotal(total, proof)` | Anyone |
+| 3. launch on Flap | `launchOnFlap()` | Anyone |
+| 4. claim & refund | `requestClaim()` (sends encrypted refund, marks allocation decryptable) → off-chain public decrypt → `claim(buyer, alloc, proof)` | Buyer, then anyone |
+| Failure | `refund()` (encrypted, full bid), `withdrawReserve()` (creator), `failAfterTimeout()` | Buyer / creator / anyone |
 
-## Demo fallback (judge flow never stalls)
-- **A. Pre-seeded live sale**: a full sale run on BSC testnet before submission (bid → close → reveal → Flap launch → claim). The demo page shows every tx hash from chain reads.
-- **B. Live run**: a fresh sale with a 2-minute window, driven by the judge.
-- **C. Offline proof**: `forge test` fork suite (Zama + live Flap Portal bytecode), output committed in `docs/TEST_RESULTS.md`.
-If B stalls (relayer or RPC), the page stays on A, which is already settled on-chain.
+## Liquidity is decoupled from settlement
+- The Flap pool's quote side is **native tBNB the creator deposits at deployment** (`liquidityReserve`, `msg.value − SALT_LOCK_FEE`). It must clear Flap's USD-priced floor (~$750, ≈1.25 tBNB on 2026-12-20).
+- cUSDCMock proceeds (`min(total, cap)`, already public via the reveal) are paid to the creator as a **confidential transfer** and are never converted into pool liquidity.
+- The cUSDCMock sale price and the pool's opening tBNB price are therefore two independent, public numbers. The creator chooses both.
+- If the floor rises above the reserve before launch (e.g. the tBNB price drops), `launchOnFlap()` reverts. After `SETTLEMENT_TIMEOUT` (7 days from close), anyone can fail the sale: buyers get full refunds and the creator gets the reserve back.
 
-## Out of scope (cut)
-Dutch/uniform-price discovery, confidential post-launch trading, vaults/tax dividends, Four.meme specifics (until the guide is read), mainnet.
+## Flap integration
+- The sale contract locks its own salt in the constructor and calls the live Portal's `launchTaxTokenV2` as an ordinary caller. This needs **no Flap factory enablement**. It was proven on a fork of the live Portal v1.3.0 with no privileged calls.
+- Supply: `saleSupply` comes back to the sale via Flap's `IStrategy.initializeDistribution` callback (EXPLICIT distribution); `poolSupply` seeds the pool.
+- Optional later: a `LauncherFactory` wrapper so Flap can list it as a recorded Launcher. Not built: it adds no demo value until Flap enables it.
+
+## Demo fallback
+- **A. Pre-seeded live sale:** a full sale run on BSC testnet before submission, with every tx hash in `docs/TESTNET_PROOF.md`.
+- **B. Live run:** a fresh sale with a short window.
+- **C. Offline:** `forge test`, output in `docs/TEST_RESULTS.md`.
+
+## Out of scope
+Dutch or uniform-price discovery, confidential post-launch holdings, vaults/tax dividends, admin dashboards, vesting, Four.meme (until its requirements are supplied), mainnet.
