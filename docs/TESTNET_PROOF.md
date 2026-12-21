@@ -43,31 +43,33 @@ cd ops && npm ci && node sealedsale.mjs preflight
 
 Flap's creation floor is $750 × totalSupply / poolToken (Flap docs, 'Basics and mechanism'), so it depends on the pool's share of the supply: 50% in the pool → $1,500. (An earlier note here said Flap's admins had changed it; that was wrong. The $750 reading came from a spike that put 100% of the supply in the pool.) The fork test is re-run at the exact deploy values immediately before deploying.
 
+Deploy configuration since 2026-12-21: 80% pool / 20% sale, cap 200 cUSDC, minimum raise 100 cUSDC, reserve 1.6 tBNB (floor 1.5625). On a fork at this split, 1.55 tBNB reverts and 1.57 launches. The table above is the earlier 50/50 split.
+
 ### 1d. Deploy rehearsal on a local anvil fork of chain 97
 
-`forge script script/Deploy.s.sol` deployed SealedSale, locked the Flap salt (token address mined to end in `…7777`) and sent 2.605 tBNB. It used 4.20M gas; at the live 0.11 gwei that is about 0.0005 tBNB.
+`forge script script/Deploy.s.sol` deployed SealedSale, locked the Flap salt (token address mined to end in `…7777`) and sent 2.605 tBNB (rehearsed with the earlier 50/50 settings). It used 4.20M gas; at the live 0.11 gwei that is about 0.0005 tBNB.
 
 ## 2. Funding needed (minimum)
 
 | Use | tBNB |
 |---|---|
-| Pool liquidity reserve (above the 2.5 floor) | 2.600 |
+| Pool liquidity reserve (floor 1.5625 at the 80/20 split) | 1.600 |
 | Flap `SALT_LOCK_FEE` | 0.005 |
 | Gas for two buyer wallets (0.01 each, about 10x the expected use) | 0.020 |
-| Deployer gas (deploy, close, reveal, launch) | ≈0.005 |
-| **Total for `0x6bd4995B00D16ff56E314e5AF759c95A627bc1F4`** | **≈ 2.65** |
+| Deployer gas and margin (deploy, close, reveal, launch) | 0.075 |
+| **Total for `0x6bd4995B00D16ff56E314e5AF759c95A627bc1F4`** | **1.70** |
 
 ## 3. Live run (to be filled in from `ops/.state.json` after the run)
 
 Command order:
 ```
-cd contracts && RESERVE_WEI=2600000000000000000 forge test --match-path test/fork/SealedSale.fork.t.sol   # floor re-check
+cd contracts && RESERVE_WEI=1600000000000000000 forge test --match-path test/fork/SealedSale.fork.t.sol   # floor re-check
 DEPLOYER_KEY=$(jq -r '.[0].private_key' ~/.sealedsale/deployer.json) \
   forge script script/Deploy.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast
 cd ../ops
 node sealedsale.mjs buyers && node sealedsale.mjs fund-buyers 0.01
-node sealedsale.mjs bid a 700      # oversubscribed on purpose: 700 + 500 > cap 1,000
-node sealedsale.mjs bid b 500
+node sealedsale.mjs bid a 180      # oversubscribed on purpose: 180 + 120 > cap 200
+node sealedsale.mjs bid b 120
 node sealedsale.mjs close          # after endTime (15 min)
 node sealedsale.mjs reveal
 node sealedsale.mjs launch

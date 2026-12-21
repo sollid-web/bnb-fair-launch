@@ -32,10 +32,10 @@ contract SealedSaleForkTest is TestFhevm {
     IUSDCMock constant USDC = IUSDCMock(0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC);
     address constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
-    uint64 constant CAP = 1_000e6;
+    uint64 constant CAP = 200e6;
     /// Liquidity reserve; override with RESERVE_WEI to check the exact Gate 2B deploy value against the live floor.
     uint256 RESERVE;
-    uint256 constant SALE_SUPPLY = 500_000 ether;
+    uint256 constant SALE_SUPPLY = 200_000 ether;
 
     SealedSale sale;
     Account creator;
@@ -44,7 +44,7 @@ contract SealedSaleForkTest is TestFhevm {
 
     function setUp() public override {
         super.setUp();
-        RESERVE = vm.envOr("RESERVE_WEI", uint256(2.5 ether));
+        RESERVE = vm.envOr("RESERVE_WEI", uint256(1.6 ether));
         fhevm.createSelectFork(getFhevmChain("testnet", "bnb_smart_chain_testnet"));
         require(block.chainid == 97, "not BSC testnet");
         creator = makeAccount("fork-creator");
@@ -70,7 +70,7 @@ contract SealedSaleForkTest is TestFhevm {
             minBidders: 2,
             duration: 10 minutes,
             saleSupply: SALE_SUPPLY,
-            poolSupply: 500_000 ether,
+            poolSupply: 800_000 ether,
             salt: FlapSalt.mine(address(PORTAL), uint256(minRaise)),
             name: "Sealed Fork",
             symbol: "SFORK",
@@ -119,13 +119,13 @@ contract SealedSaleForkTest is TestFhevm {
     }
 
     function test_fork_oversubscribed_bidRevealLaunchClaimRefund() public {
-        _deploy(500e6);
-        _onboardAndBid(alice, 1_200e6);
-        _onboardAndBid(bob, 800e6);
+        _deploy(100e6);
+        _onboardAndBid(alice, 240e6);
+        _onboardAndBid(bob, 160e6);
         assertEq(_bal(alice), 0, "bid left alice's confidential balance");
 
         uint64 total = _revealAndLaunch();
-        assertEq(total, 2_000e6);
+        assertEq(total, 400e6);
 
         address token = sale.token();
         assertEq(uint16(uint160(token)), 0x7777, "Flap vanity token address");
@@ -134,21 +134,21 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(IERC20(token).balanceOf(address(sale)), SALE_SUPPLY, "sale allocation received via Flap callback");
         assertEq(_bal(creator), CAP, "creator proceeds, confidential transfer");
 
-        assertEq(_claim(alice), 300_000 ether, "alice pro-rata tokens");
-        assertEq(_claim(bob), 200_000 ether, "bob pro-rata tokens");
-        assertEq(_bal(alice), 600e6, "alice confidential refund");
-        assertEq(_bal(bob), 400e6, "bob confidential refund");
+        assertEq(_claim(alice), 120_000 ether, "alice pro-rata tokens");
+        assertEq(_claim(bob), 80_000 ether, "bob pro-rata tokens");
+        assertEq(_bal(alice), 120e6, "alice confidential refund");
+        assertEq(_bal(bob), 80e6, "bob confidential refund");
         assertEq(IERC20(token).balanceOf(address(sale)), 0);
     }
 
     function test_fork_undersubscribed_burnsUnsoldThroughTaxToken() public {
-        _deploy(500e6);
-        _onboardAndBid(alice, 300e6);
-        _onboardAndBid(bob, 400e6);
+        _deploy(100e6);
+        _onboardAndBid(alice, 60e6);
+        _onboardAndBid(bob, 80e6);
         _revealAndLaunch();
-        assertEq(IERC20(sale.token()).balanceOf(DEAD), 150_000 ether, "unsold burned");
-        assertEq(_claim(alice), 150_000 ether);
-        assertEq(_claim(bob), 200_000 ether);
-        assertEq(_bal(creator), 700e6);
+        assertEq(IERC20(sale.token()).balanceOf(DEAD), 60_000 ether, "unsold burned");
+        assertEq(_claim(alice), 60_000 ether);
+        assertEq(_claim(bob), 80_000 ether);
+        assertEq(_bal(creator), 140e6);
     }
 }

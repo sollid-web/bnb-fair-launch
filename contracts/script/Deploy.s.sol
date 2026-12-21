@@ -17,19 +17,19 @@ contract Deploy is Script {
 
     function run() external returns (SealedSale sale) {
         require(block.chainid == 97, "BSC testnet only");
-        uint256 reserve = vm.envOr("RESERVE_WEI", uint256(2.6 ether));
+        uint256 reserve = vm.envOr("RESERVE_WEI", uint256(1.6 ether));
         uint64 duration = uint64(vm.envOr("DURATION_SECONDS", uint256(15 minutes)));
 
         bytes32 salt = FlapSalt.mine(address(PORTAL), block.timestamp);
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: CUSDC,
             portal: PORTAL,
-            cap: 1_000e6, // 1,000 cUSDC hard cap
-            minRaise: 500e6, // 500 cUSDC soft cap
+            cap: 200e6, // 200 cUSDC hard cap
+            minRaise: 100e6, // 100 cUSDC soft cap
             minBidders: 2,
             duration: duration,
-            saleSupply: 500_000 ether,
-            poolSupply: 500_000 ether,
+            saleSupply: 200_000 ether,
+            poolSupply: 800_000 ether,
             salt: salt,
             name: "SealedSale Demo",
             symbol: "SEALD",
