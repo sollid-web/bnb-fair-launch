@@ -35,7 +35,7 @@ Zama decryption is asynchronous: a handle is marked publicly decryptable in tx 1
 | Failure | `refund()` (encrypted, full bid), `withdrawReserve()` (creator), `failAfterTimeout()` | Buyer / creator / anyone |
 
 ## Liquidity is decoupled from settlement
-- The Flap pool's quote side is **native tBNB the creator deposits at deployment** (`liquidityReserve`, `msg.value − SALT_LOCK_FEE`). It must clear Flap's USD-priced floor, which Flap's admins can change: $750 (≈1.25 tBNB) earlier on 2026-12-20, $1,500 (exactly 2.5 tBNB at $600/tBNB) when re-measured the same day before Gate 2B. The Gate 2B deploy uses 2.6 tBNB and the fork test is re-run at that exact value right before deploying.
+- The Flap pool's quote side is **native tBNB the creator deposits at deployment** (`liquidityReserve`, `msg.value − SALT_LOCK_FEE`). It must clear Flap's creation floor: $750 × totalSupply / poolToken (Flap docs). With 50% of the supply in the pool that is $1,500 = 2.5 tBNB at the Portal's $600/tBNB testnet price; with 100% it would be $750 = 1.25 tBNB. Verified on forks: 2.49 tBNB reverts, 2.50 passes at the 50/50 split. The deploy reserve is re-checked on a fork right before deploying.
 - cUSDCMock proceeds (`min(total, cap)`, already public via the reveal) are paid to the creator as a **confidential transfer** and are never converted into pool liquidity.
 - The cUSDCMock sale price and the pool's opening tBNB price are therefore two independent, public numbers. The creator chooses both.
 - If the floor rises above the reserve before launch (e.g. the tBNB price drops), `launchOnFlap()` reverts. After `SETTLEMENT_TIMEOUT` (7 days from close), anyone can fail the sale: buyers get full refunds and the creator gets the reserve back.

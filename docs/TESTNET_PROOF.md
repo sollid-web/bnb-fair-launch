@@ -41,7 +41,7 @@ cd ops && npm ci && node sealedsale.mjs preflight
 | 2.49 tBNB | reverts `0xa32ef056` |
 | **2.50 tBNB** | **PASS** (both fork tests: bid → reveal → Flap launch → claim/refund) |
 
-Flap's admins set this floor; it was $750 earlier the same day. The deploy uses **2.6 tBNB**, and this fork test is re-run at that exact value immediately before deploying.
+Flap's creation floor is $750 × totalSupply / poolToken (Flap docs, 'Basics and mechanism'), so it depends on the pool's share of the supply: 50% in the pool → $1,500. (An earlier note here said Flap's admins had changed it; that was wrong. The $750 reading came from a spike that put 100% of the supply in the pool.) The fork test is re-run at the exact deploy values immediately before deploying.
 
 ### 1d. Deploy rehearsal on a local anvil fork of chain 97
 
