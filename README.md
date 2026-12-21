@@ -9,13 +9,15 @@ BNB Privacy Hackathon entry, Zama (Confidential Onchain Finance) and Flap (Priva
 |---|---|---|---|
 | Who can see individual bids before settlement | **Nobody**, not even us: only the buyer holds decryption rights | The operator ("the operator knows the orders", their README) | Nobody (FHE) |
 | How the result is revealed | Zama **threshold** KMS, proof checked on-chain (`FHE.checkSignatures`) | Operator-generated ZK proof | Zama KMS |
-| Token launch | **Real Flap Portal launch** on BSC testnet | Flap in fork tests; web demo is a browser simulation | No token launch |
+| Token launch | Through the real Flap Portal contract. Tested on a fork of BSC testnet; the live run is pending | Flap in fork tests; web demo is a browser simulation | No token launch |
 | Settlement asset | Real cUSDCMock (ERC-7984) | Simulated ledger | cUSDCMock |
 
 ## Status
 - ✅ Phase 1: assumptions verified on BSC testnet (`docs/PHASE1_VERIFICATION.md`)
 - ✅ Gate 2A: 21/21 tests, including the full flow against the **live** Flap Portal and **live** cUSDCMock on a fork (`docs/TEST_RESULTS.md`)
 - ⏳ Gate 2B: live BSC testnet run with real KMS decryption (`docs/TESTNET_PROOF.md`)
+
+- ✅ Web app (`web/`): works without a wallet; the proof banner stays "pending" until `docs/LIVE_PROOF.md` holds real transaction hashes
 
 ## Docs
 - How it works and what stays private: `docs/DESIGN.md`
@@ -27,6 +29,13 @@ cd contracts
 forge soldeer install && git submodule update --init --recursive
 BNB_SMART_CHAIN_TESTNET_RPC_URL=https://bsc-testnet-rpc.publicnode.com forge test -vv
 ```
+
+## Web app
+```bash
+cd web && npm ci && npm run dev     # http://localhost:3000
+npm run lint && npm run build
+```
+Bids are encrypted in the browser, so the plain amount never reaches a server. The page reads chain 97 directly and asks for a wallet only when you press a button that sends a transaction. On Vercel, set the root directory to `web` and keep "Include files outside the root directory" on, because the build reads `docs/LIVE_PROOF.md`.
 
 ## Credits
 Built on Zama `@fhevm/solidity` and `@fhevm/forge` (BSD-3-Clause-Clear), OpenZeppelin Contracts and Confidential Contracts (MIT), and Flap Pool Launch interfaces (MIT, `flap-sh/FlapPoolLaunchVaultExample`).
