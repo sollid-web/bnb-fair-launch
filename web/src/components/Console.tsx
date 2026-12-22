@@ -6,6 +6,7 @@ import {
   EXPLORER, floorUsd, fmtBnb, fmtTokens, fmtUsd, fmtUsdc, PLANNED, PORTAL, readBuyer, readPortal, readSale, reserveUsd, short, ZERO_HANDLE,
   type BuyerState, type PortalState, type SaleState,
 } from "@/lib/chain";
+import { releaseSdk } from "@/lib/fhe";
 import { connectWallet, explain, type Wallet } from "@/lib/wallet";
 import { BidStep, ClaimStep, LaunchStep, RevealStep } from "./Steps";
 
@@ -62,11 +63,24 @@ export function Console({ sale }: { sale: Address | null }) {
     };
   }, [refresh]);
 
+  // Drop the wallet and stop its SDK when the account changes; stop any SDK when the page closes this view.
+  useEffect(() => {
+    if (!wallet) return;
+    const changed = (accounts: readonly string[]) => {
+      if (accounts[0]?.toLowerCase() !== wallet.address.toLowerCase()) setWallet(undefined);
+    };
+    window.ethereum?.on?.("accountsChanged", changed);
+    return () => {
+      window.ethereum?.removeListener?.("accountsChanged", changed);
+      releaseSdk(wallet.client);
+    };
+  }, [wallet]);
+  useEffect(() => () => releaseSdk(), []);
+
   const needWallet = async () => {
     if (wallet) return wallet;
     const w = await connectWallet();
     setWallet(w);
-    window.ethereum?.on?.("accountsChanged", () => setWallet(undefined));
     return w;
   };
 

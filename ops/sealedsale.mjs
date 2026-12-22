@@ -126,19 +126,17 @@ const CUSDC = "0xbD875FBC6048461f703691793049Da082CeF9e78";
 const USDC = "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC";
 const ERC20_ABI = parseAbi([
   "function mint(address to, uint256 amount)",
-  "function approve(address spender, uint256 amount) returns (bool)",
   "function balanceOf(address) view returns (uint256)",
-]);
-const CUSDC_ABI = parseAbi([
-  "function wrap(address to, uint256 amount)",
-  "function setOperator(address operator, uint48 until)",
-  "function isOperator(address holder, address spender) view returns (bool)",
 ]);
 
 async function send(step, account, req) {
   const wallet = createWalletClient({ account, chain, transport: http(RPC) });
   const { request } = await publicClient.simulateContract({ account, ...req });
   const hash = await wallet.writeContract(request);
+  return record(step, account, hash);
+}
+
+async function record(step, account, hash) {
   const rc = await publicClient.waitForTransactionReceipt({ hash });
   const s = state();
   s.txs.push({ step, from: account.address, hash, block: Number(rc.blockNumber), gasUsed: Number(rc.gasUsed), status: rc.status });
@@ -209,11 +207,16 @@ async function bid() {
   const acct = loadAccount(name);
   const sale = saleAddress();
   await send(`${name} mint USDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "mint", args: [acct.address, amount] });
-  await send(`${name} approve cUSDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "approve", args: [CUSDC, amount] });
-  await send(`${name} wrap to cUSDCMock`, acct, { address: CUSDC, abi: CUSDC_ABI, functionName: "wrap", args: [acct.address, amount] });
-  const until = Math.floor(Date.now() / 1000) + 2 * 86400;
-  await send(`${name} setOperator(sale)`, acct, { address: CUSDC, abi: CUSDC_ABI, functionName: "setOperator", args: [sale, until] });
-  const enc = await sdkFor(acct).encrypt({ values: [{ type: "euint64", value: amount }], contractAddress: sale, userAddress: acct.address });
+  const sdk = sdkFor(acct);
+  const cusdc = sdk.createWrappedToken(CUSDC);
+  let approval;
+  const wrap = await cusdc.shield(amount, { onApprovalSubmitted: (hash) => { approval = hash; } }).finally(() => approval && record(`${name} approve cUSDCMock`, acct, approval));
+  await record(`${name} wrap to cUSDCMock`, acct, wrap.txHash);
+  if (!(await cusdc.isOperator(acct.address, sale))) {
+    const op = await cusdc.setOperator(sale, Math.floor(Date.now() / 1000) + 2 * 86400);
+    await record(`${name} setOperator(sale)`, acct, op.txHash);
+  }
+  const enc = await sdk.encrypt({ values: [{ type: "euint64", value: amount }], contractAddress: sale, userAddress: acct.address });
   await send(`${name} bid (encrypted)`, acct, { address: sale, abi: SALE_ABI, functionName: "bid", args: [enc.encryptedValues[0], enc.inputProof] });
   console.log(`${name} bid handle:`, await read("bidHandle", [acct.address]));
 }

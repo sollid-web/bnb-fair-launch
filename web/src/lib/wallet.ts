@@ -50,6 +50,12 @@ const REVERTS: Record<string, string> = {
 
 export function explain(e: unknown): string {
   if (e instanceof PlainError) return e.message;
+  // The Zama SDK wraps wallet and chain errors; explain the original one.
+  if (e instanceof Error && !(e instanceof BaseError)) {
+    let cause = e.cause;
+    while (cause instanceof Error && !(cause instanceof BaseError)) cause = cause.cause;
+    if (cause instanceof BaseError) return explain(cause);
+  }
   if (e instanceof BaseError) {
     if (e.walk((x) => x instanceof UserRejectedRequestError)) return "You cancelled the request in your wallet. Nothing was sent.";
     const revert = e.walk((x) => x instanceof ContractFunctionRevertedError);

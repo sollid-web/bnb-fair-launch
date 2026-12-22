@@ -2,8 +2,8 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { parseUnits, type Hex } from "viem";
-import { CUSDC, cusdcAbi, EXPLORER, fmtTokens, fmtUsdc, publicClient, short, STAGES, USDC, usdcAbi, ZERO_HANDLE, type Stage } from "@/lib/chain";
-import { decryptOwnBid, encryptBid, encryptTestBid, fetchKmsProof, type EncryptedBid } from "@/lib/fhe";
+import { CUSDC, EXPLORER, fmtTokens, fmtUsdc, publicClient, short, STAGES, USDC, usdcAbi, ZERO_HANDLE, type Stage } from "@/lib/chain";
+import { cusdcFor, decryptOwnBid, encryptBid, encryptTestBid, fetchKmsProof, type EncryptedBid } from "@/lib/fhe";
 import { saleAbi } from "@/lib/saleAbi";
 import { explain, send } from "@/lib/wallet";
 import type { Ctx } from "./Console";
@@ -71,12 +71,11 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       say("1 of 5: minting free test USDC. Confirm in your wallet.");
       await send(w, { address: USDC, abi: usdcAbi, functionName: "mint", args: [w.address, amount] });
       say("2 of 5: allowing the test USDC to be wrapped. Confirm in your wallet.");
-      await send(w, { address: USDC, abi: usdcAbi, functionName: "approve", args: [CUSDC, amount] });
-      say("3 of 5: wrapping it into confidential cUSDC. Confirm in your wallet.");
-      await send(w, { address: CUSDC, abi: cusdcAbi, functionName: "wrap", args: [w.address, amount] });
-      if (!(await publicClient.readContract({ address: CUSDC, abi: cusdcAbi, functionName: "isOperator", args: [w.address, sale] }))) {
+      const cusdc = await cusdcFor(w.client);
+      await cusdc.shield(amount, { onApprovalSubmitted: () => say("3 of 5: wrapping it into confidential cUSDC. Confirm in your wallet.") });
+      if (!(await cusdc.isOperator(w.address, sale))) {
         say("4 of 5: letting the sale collect your bid for the next 2 days. Confirm in your wallet.");
-        await send(w, { address: CUSDC, abi: cusdcAbi, functionName: "setOperator", args: [sale, Math.floor(Date.now() / 1000) + 172_800] });
+        await cusdc.setOperator(sale, Math.floor(Date.now() / 1000) + 172_800);
       }
       say("5 of 5: encrypting your bid in this browser, then confirm in your wallet.");
       const bid = await encryptBid(w.client, w.address, sale, amount);

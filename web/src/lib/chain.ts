@@ -16,15 +16,7 @@ const portalAbi = parseAbi([
   "function launchQuoteConfig(uint8 kind, address quote) view returns (bool enabled, uint256 quotePriceUsd)",
   "function featureFlags() view returns (uint256)",
 ]);
-export const usdcAbi = parseAbi([
-  "function mint(address to, uint256 amount)",
-  "function approve(address spender, uint256 amount) returns (bool)",
-]);
-export const cusdcAbi = parseAbi([
-  "function wrap(address to, uint256 amount)",
-  "function setOperator(address operator, uint48 until)",
-  "function isOperator(address holder, address spender) view returns (bool)",
-]);
+export const usdcAbi = parseAbi(["function mint(address to, uint256 amount)"]);
 
 export const STAGES = ["Open", "Closed", "Revealed", "Launched", "Failed"] as const;
 export type Stage = (typeof STAGES)[number];
