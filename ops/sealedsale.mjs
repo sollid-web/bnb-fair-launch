@@ -15,6 +15,8 @@
 //   node sealedsale.mjs launch               launchOnFlap (live Flap Portal)
 //   node sealedsale.mjs request-claim <a|b>  marks the buyer's allocation decryptable (+ encrypted refund)
 //   node sealedsale.mjs claim <a|b>          relayer proof for the allocation -> claim
+//   node sealedsale.mjs refund <a|b>         failed sale: the buyer's whole bid back as an encrypted transfer
+//   node sealedsale.mjs withdraw-reserve     failed sale: the pool deposit back to the deployer
 //   node sealedsale.mjs proof                rewrite docs/LIVE_PROOF.md from the recorded transactions
 //   node sealedsale.mjs status               sale state, handles, token, pool
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
@@ -255,6 +257,15 @@ async function claim() {
   console.log(`${name} token balance:`, formatEther(await publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: "balanceOf", args: [buyer] })));
 }
 
+async function refund() {
+  const name = who(process.argv[3]);
+  await send(`${name} refund (encrypted)`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "refund" });
+}
+
+async function withdrawReserve() {
+  await send("withdrawReserve", loadAccount("deployer"), { address: saleAddress(), abi: SALE_ABI, functionName: "withdrawReserve" });
+}
+
 async function status() {
   const sale = saleAddress();
   const out = { sale, stage: STAGES[await read("stage")], bidders: await read("bidderCount"), endTime: new Date(Number(await read("endTime")) * 1000).toISOString() };
@@ -308,7 +319,7 @@ ${JSON.stringify({ chainId: 97, sale, token, pool, steps }, null, 2)}
 const cmds = {
   proof,
   preflight, "encrypt-check": encryptCheck, buyers, balances, "fund-buyers": fundBuyers,
-  bid, close, reveal, launch, "request-claim": requestClaim, claim, status,
+  bid, close, reveal, launch, "request-claim": requestClaim, claim, refund, "withdraw-reserve": withdrawReserve, status,
 };const cmd = process.argv[2];
 if (!cmds[cmd]) { console.error(`usage: node sealedsale.mjs <${Object.keys(cmds).join("|")}>`); process.exit(2); }
 // The SDK keeps worker threads alive after a call, so exit explicitly once the command is done.

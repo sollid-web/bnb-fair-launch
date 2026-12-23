@@ -21,6 +21,7 @@ Every submission needs: **codebase link, app website, X post, video pitch**.
 | `github.com/zama-ai/skills` | Zama rules for coding agents (ACL, reveal flow, HCU limits) |
 | `github.com/flap-sh/FlapPoolLaunchVaultExample` | `LauncherBase`, `LauncherFactoryBase`, **`MintLauncher`** (raise → launch via Portal → pro-rata claim), fork tests against the live Portal on BSC testnet |
 | Zama registry (`zama-ai/protocol-registry/testnet.json`) | BSC testnet: **cUSDCMock `0xbD875FBC6048461f703691793049Da082CeF9e78`** (6 decimals), ACL, KMS verifier, wrappers registry |
+| Token registry cross-check | Checked live on 2026-12-23 at block 150,145,673: `getConfidentialTokenAddress(USDCMock)` on Zama's BSC testnet wrappers registry `0x84c5B9669b1BA109D31096c64AFEF1473Ac4Db43` returns `(true, 0xbD875FBC6048461f703691793049Da082CeF9e78)`, the same cUSDCMock address SealedSale uses |
 
 ## BSC testnet (chain 97) addresses
 - Flap Direct Launch Portal (Hub): `0x000042108465206185A077Edc3F3fd2b49060000`
