@@ -19,7 +19,7 @@ On a normal public sale, everyone can watch the bids come in. Bots use that to j
 If too few people bid, the minimum isn't reached, or the launch stays stuck for 7 days, buyers can take back their full bid and the seller can take back the pool deposit.
 
 ### Who gets what
-Everyone pays the same price. When bids exceed the cap, each buyer pays `bid × cap ÷ total bids` and the rest is refunded. Settings of the live sale: cap 200 cUSDC, minimum 100, at least 2 bidders, at most 100 per wallet, 200,000 tokens for buyers and 800,000 for the pool.
+Everyone pays the same price. When bids exceed the cap, each buyer pays `bid × cap ÷ total bids` and the rest is refunded. Settings of the Batch 2 sale: cap 200 cUSDC, minimum 100, at least 2 bidders, at most 100 per wallet, 200,000 tokens for buyers and 800,000 for the pool.
 
 | Example (total 280, cap 200) | Bid counted | Pays | Refund |
 |---|---|---|---|
@@ -49,6 +49,7 @@ Other hackathon entries as we read them on 2026-12-20; they may have changed sin
 ## Known limits
 - **A bid can be worked out after its owner claims,** because the claimed tokens and the total are public. Bids are hidden while the sale is running, not forever.
 - **The wallet limit applies to wallets, not people.** Someone can still split money across several wallets.
+- **Empty bids count as bidders.** Someone could use them to reach the minimum number of bidders, which can expose a lone real bid as the total.
 - **The money raised doesn't fund the pool.** It goes to the seller, and the pool uses the deposit locked at the start.
 - **Bids can't be withdrawn** before the sale settles.
 - **Testnet only.** The contract has not been audited and uses test money.
@@ -56,14 +57,16 @@ Other hackathon entries as we read them on 2026-12-20; they may have changed sin
 ## Live on BSC testnet
 | What | Address |
 |---|---|
-| SealedSale (current sale) | [`0x8eE58EFC55eB01bF4Aa50145aD67dcd5099731e8`](https://testnet.bscscan.com/address/0x8eE58EFC55eB01bF4Aa50145aD67dcd5099731e8) |
+| SealedSale (Batch 2 sale, finished) | [`0x8eE58EFC55eB01bF4Aa50145aD67dcd5099731e8`](https://testnet.bscscan.com/address/0x8eE58EFC55eB01bF4Aa50145aD67dcd5099731e8) |
+| Launched token | [`0x6A60A9371171EC2C9F4c245c0B1F16706Fe37777`](https://testnet.bscscan.com/address/0x6A60A9371171EC2C9F4c245c0B1F16706Fe37777) |
+| Flap pool | [`0x3bA0921D7CC9566712d6aCb4ddD4542B363bD3e7`](https://testnet.bscscan.com/address/0x3bA0921D7CC9566712d6aCb4ddD4542B363bD3e7) |
 | cUSDCMock (Zama) | `0xbD875FBC6048461f703691793049Da082CeF9e78` |
 | Flap Portal v1.3.0 | `0x000042108465206185A077Edc3F3fd2b49060000` |
 | Flap test USD (pool money) | `0x190C989D5665a0e404B444b53CAE9AbCfb600157` |
 
 - ✅ **31/31 tests pass:** 27 unit tests, plus 4 against the live Flap Portal and cUSDCMock on a fork.
 - ✅ **Batch 1, a sale that missed its minimum:** bids, close, reveal and full encrypted refunds, all live ([transactions](docs/LIVE_PROOF_BATCH1.md)).
-- ⏳ **Batch 2, a sale that succeeds:** deployed, with three encrypted bids placed live. Reveal, Flap launch and claims are pending ([transactions](docs/LIVE_PROOF.md)).
+- ✅ **Batch 2, a sale that succeeds (2026-12-25):** three encrypted bids, a 280 total verified on-chain, the Flap launch, then token claims and encrypted refunds, all live ([28 transactions](docs/LIVE_PROOF.md)). Buyer A's steps, the reveal and the launch went through the public website. Refunds and balances match the example table above.
 - ⏳ **Source verification on BscScan:** not done yet.
 
 ## Docs

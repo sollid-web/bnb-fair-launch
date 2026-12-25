@@ -132,7 +132,7 @@ export function Console({ sale }: { sale: Address | null }) {
               <dl>
                 <Fact name="Pool deposit">{fmtQuote(settings.reserve, settings.quote)}, worth {fmtUsd(have)}</Fact>
                 <Fact name="Flap minimum">{fmtUsd(need)}</Fact>
-                <Fact name={`Flap’s ${quoteName(settings.quote)} price`}>{fmtUsd(portal.priceUsd)}</Fact>
+                <Fact name={`Flap’s price for ${quoteName(settings.quote)}`}>{fmtUsd(portal.priceUsd)}</Fact>
               </dl>
               <p className="note">
                 Price read from the <a href={`${EXPLORER}/address/${PORTAL}`}>Flap Portal</a> at block {portal.block.toString()}. The minimum

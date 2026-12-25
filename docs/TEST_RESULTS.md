@@ -47,7 +47,7 @@ Ran 2 test suites in 32.49s (32.65s CPU time): 21 tests passed, 0 failed, 0 skip
 - Fork test states one `forkUnknown`: cUSDCMock's pre-fork encrypted total supply, set to the USDCMock the wrapper holds. `wrap` only uses it for an overflow check, so it cannot change any assertion.
 
 ## Per-wallet limit and hidden loading (2026-12-25)
-Not deployed to the live chain yet. The Batch 1 contract does not have the limit.
+Live since Batch 2 (below). The Batch 1 contract does not have the limit.
 
 - **27/27 contract tests pass:** 24 unit tests and 3 against a fork of BSC testnet with the live Flap Portal v1.3.0 and live cUSDCMock.
 - On the fork, with a limit of 100 cUSDC, a wallet that tries to bid 1,000 has 100 taken and gets the same tokens as two wallets bidding 100.
@@ -60,3 +60,17 @@ Not deployed to the live chain yet. The Batch 1 contract does not have the limit
 | bid (top-up) | 1,291,064 | 1,174,032 |
 | launchOnFlap | 586,096 | 1,705,032 |
 | requestClaim (alloc + refund) | 4,428,032 | 3,464,032 (69%) |
+
+## Batch 2, live on BSC testnet (2026-12-25)
+Before deploying: 31/31 contract tests passed (27 unit, 4 on a fork), including the pool paid in Flap test USD. All 28 live transactions succeeded ([LIVE_PROOF.md](LIVE_PROOF.md)).
+
+| Buyer | Tried to bid | Counted (decrypted by the buyer) | Tokens received | Refund (decrypted by the buyer) |
+|---|---|---|---|---|
+| A (public website) | 80 | 80 | 57,142.857142 | 22.857142 |
+| B | 1,000 | 100 | 71,428.571428 | 28.571428 |
+| C | 100 | 100 | 71,428.571428 | 28.571428 |
+
+- Total revealed: 280 cUSDC. The seller received 200 cUSDC.
+- The Flap pool holds 1,000 Flap test USD and 800,000 tokens. The sale contract kept 0.000002 tokens from rounding.
+- While bidding was open, the seller was refused A's bid, B's bid and the total. B was refused A's bid. C and the public were refused the total.
+- After the launch, the seller was still refused A's and B's bids. They can be worked out from the public token claims, as the README says.
