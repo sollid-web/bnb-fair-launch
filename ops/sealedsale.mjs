@@ -7,7 +7,7 @@
 //   node sealedsale.mjs encrypt-check        zero-cost: real relayer input proof for an euint64
 //   node sealedsale.mjs buyers               create buyer-a, buyer-b and buyer-c test keys (addresses only are shown)
 //   node sealedsale.mjs balances             tBNB of deployer and buyers
-//   node sealedsale.mjs fund-buyers [tbnb]   deployer -> each buyer, gas money only (default 0.01)
+//   node sealedsale.mjs fund-buyers [tbnb]   deployer -> each buyer holding less than this, gas money only (default 0.005)
 //   (deploy: forge script script/Deploy.s.sol, see contracts/script/Deploy.s.sol)
 //   node sealedsale.mjs bid <a|b|c> <usdc>   load the fixed amount of cUSDCMock, set operator, encrypt, bid
 //   node sealedsale.mjs close                after endTime; marks the encrypted total publicly decryptable
@@ -119,6 +119,8 @@ function saleAddress() {
   const tx = run.transactions.find((t) => t.contractName === "SealedSale" && t.transactionType === "CREATE");
   s.sale = getAddress(tx.contractAddress);
   s.deployTx = tx.hash;
+  // The deploy script also mints and approves the pool deposit.
+  s.txs.push(...run.transactions.filter((t) => t !== tx).map((t) => ({ step: `pool deposit: ${t.function.split("(")[0]} Flap test USD`, hash: t.hash, status: "success" })));
   saveState(s);
   return s.sale;
 }
@@ -190,11 +192,12 @@ async function balances() {
 }
 
 async function fundBuyers() {
-  const amount = parseEther(process.argv[3] ?? "0.01");
+  const amount = parseEther(process.argv[3] ?? "0.005");
   const dep = loadAccount("deployer");
   const wallet = createWalletClient({ account: dep, chain, transport: http(RPC) });
   for (const n of ["buyer-a", "buyer-b", "buyer-c"]) {
     const to = loadAccount(n).address;
+    if ((await publicClient.getBalance({ address: to })) >= amount) { console.log(`skip ${n}, it has enough`); continue; }
     const hash = await wallet.sendTransaction({ to, value: amount });
     const rc = await publicClient.waitForTransactionReceipt({ hash });
     const s = state(); s.txs.push({ step: `fund ${n}`, from: dep.address, hash, block: Number(rc.blockNumber), status: rc.status }); saveState(s);
@@ -271,7 +274,7 @@ async function withdrawReserve() {
 async function status() {
   const sale = saleAddress();
   const out = { sale, stage: STAGES[await read("stage")], bidders: await read("bidderCount"), endTime: new Date(Number(await read("endTime")) * 1000).toISOString() };
-  for (const f of ["maxBidPerWallet", "totalDemand", "token", "pool", "liquidityReserve"]) out[f] = String(await read(f));
+  for (const f of ["maxBidPerWallet", "totalDemand", "token", "pool", "quoteToken", "liquidityReserve"]) out[f] = String(await read(f));
   out.totalDemandHandle = await read("totalDemandHandle");
   console.log(out);
 }

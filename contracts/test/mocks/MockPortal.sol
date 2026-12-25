@@ -59,7 +59,10 @@ contract MockPortal {
         IPortalTypes.CreatorBuyParams calldata
     ) external payable returns (address token, address pool) {
         require(lockerOf[p.salt] == msg.sender, "not locker");
-        require(msg.value == p.poolQuote && p.poolQuote > 0, "value");
+        require(p.poolQuote > 0 && msg.value == (p.quoteToken == address(0) ? p.poolQuote : 0), "value");
+        if (p.quoteToken != address(0)) {
+            require(ERC20(p.quoteToken).transferFrom(msg.sender, address(this), p.poolQuote), "quote");
+        }
         require(p.poolToken + d.amount == p.totalSupply, "supply");
         token = useReentrantToken
             ? address(new ReentrantLaunchToken(p.totalSupply))

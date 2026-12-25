@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Address } from "viem";
 import {
-  EXPLORER, floorUsd, fmtBnb, fmtTokens, fmtUsd, fmtUsdc, PLANNED, PORTAL, readBuyer, readPortal, readSale, reserveUsd, short, ZERO_HANDLE,
+  EXPLORER, floorUsd, fmtQuote, fmtTokens, fmtUsd, fmtUsdc, PLANNED, PORTAL, quoteName, readBuyer, readPortal, readSale, reserveUsd, short, ZERO_HANDLE,
   type BuyerState, type PortalState, type SaleState,
 } from "@/lib/chain";
 import { releaseSdk } from "@/lib/fhe";
@@ -39,9 +39,10 @@ export function Console({ sale }: { sale: Address | null }) {
 
   const refresh = useCallback(async () => {
     try {
+      const reading = sale ? readSale(sale) : undefined;
       const [p, s, b] = await Promise.all([
-        readPortal(),
-        sale ? readSale(sale) : undefined,
+        Promise.resolve(reading).then((r) => readPortal((r ?? PLANNED).quote)),
+        reading,
         sale && address ? readBuyer(sale, address) : undefined,
       ]);
       setPortal(p);
@@ -129,9 +130,9 @@ export function Console({ sale }: { sale: Address | null }) {
                     : "Flap has paused launches"}
               </p>
               <dl>
-                <Fact name="Pool deposit">{fmtBnb(settings.reserve)}, worth {fmtUsd(have)}</Fact>
+                <Fact name="Pool deposit">{fmtQuote(settings.reserve, settings.quote)}, worth {fmtUsd(have)}</Fact>
                 <Fact name="Flap minimum">{fmtUsd(need)}</Fact>
-                <Fact name="Flap’s tBNB price">{fmtUsd(portal.priceUsd)}</Fact>
+                <Fact name={`Flap’s ${quoteName(settings.quote)} price`}>{fmtUsd(portal.priceUsd)}</Fact>
               </dl>
               <p className="note">
                 Price read from the <a href={`${EXPLORER}/address/${PORTAL}`}>Flap Portal</a> at block {portal.block.toString()}. The minimum

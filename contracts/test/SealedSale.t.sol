@@ -11,7 +11,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {SealedSale} from "src/SealedSale.sol";
 import {IPortal} from "src/flap/IPortal.sol";
 import {MockConfidentialToken} from "./mocks/MockConfidentialToken.sol";
-import {MockPortal, ReentrantLaunchToken} from "./mocks/MockPortal.sol";
+import {MockLaunchToken, MockPortal, ReentrantLaunchToken} from "./mocks/MockPortal.sol";
 
 /// Gate 2A unit tests: in-memory FHEVM stack, Flap Portal stand-in. The live-Portal path is in test/fork/.
 contract SealedSaleTest is TestFhevm {
@@ -59,6 +59,8 @@ contract SealedSaleTest is TestFhevm {
             duration: 1 days,
             saleSupply: SALE_SUPPLY,
             poolSupply: POOL_SUPPLY,
+            quoteToken: IERC20(address(0)),
+            quoteReserve: 0,
             salt: keccak256(abi.encode("salt", minBidders, maxBidPerWallet, block.timestamp)),
             name: "Sealed Meme",
             symbol: "SEAL",
@@ -514,6 +516,85 @@ contract SealedSaleTest is TestFhevm {
         this.decryptAs(h, bob.key);
     }
 
+    // ── ERC-20 pool deposit ──────────────────────────────────────────────────
+
+    /// Deploys with `token` as the pool currency. The creator approves the sale's future address first.
+    function _deployErc20(address token, uint256 reserve, uint256 value) internal returns (SealedSale s) {
+        SealedSale.Params memory p = SealedSale.Params({
+            paymentToken: IERC7984(address(usdc)),
+            portal: IPortal(address(portal)),
+            cap: CAP,
+            minRaise: MIN_RAISE,
+            minBidders: 2,
+            maxBidPerWallet: 0,
+            duration: 1 days,
+            saleSupply: SALE_SUPPLY,
+            poolSupply: POOL_SUPPLY,
+            quoteToken: IERC20(token),
+            quoteReserve: reserve,
+            salt: keccak256(abi.encode("erc20", token, reserve, value)),
+            name: "Sealed Meme",
+            symbol: "SEAL",
+            meta: ""
+        });
+        vm.startPrank(creator.addr);
+        if (token != address(0)) {
+            IERC20(token).approve(vm.computeCreateAddress(creator.addr, vm.getNonce(creator.addr)), reserve);
+        }
+        s = new SealedSale{value: value}(p);
+        vm.stopPrank();
+    }
+
+    function _usd() internal returns (MockLaunchToken t) {
+        vm.prank(creator.addr);
+        t = new MockLaunchToken("USD", "USD", 10_000 ether);
+    }
+
+    function test_erc20Pool_launchSpendsExactlyTheReserve() public {
+        MockLaunchToken usd = _usd();
+        sale = _deployErc20(address(usd), 1_000 ether, 0.005 ether);
+        assertEq(usd.balanceOf(address(sale)), 1_000 ether, "deposit locked before bidding");
+        assertEq(sale.liquidityReserve(), 1_000 ether);
+        _fundAndApprove(alice, 600e6);
+        _fundAndApprove(bob, 400e6);
+        _bid(alice, 600e6);
+        _bid(bob, 400e6);
+        _closeAndReveal();
+        sale.launchOnFlap();
+        assertEq(usd.balanceOf(address(portal)), 1_000 ether);
+        assertEq(usd.balanceOf(address(sale)), 0);
+        assertEq(usd.allowance(address(sale), address(portal)), 0);
+        assertGt(_claim(alice), 0);
+    }
+
+    function test_erc20Pool_failedSaleReturnsTheReserveOnce() public {
+        MockLaunchToken usd = _usd();
+        sale = _deployErc20(address(usd), 1_000 ether, 0.005 ether);
+        vm.warp(sale.endTime());
+        sale.close(); // no bids
+        vm.prank(alice.addr);
+        vm.expectRevert(SealedSale.NotCreator.selector);
+        sale.withdrawReserve();
+        vm.startPrank(creator.addr);
+        sale.withdrawReserve();
+        assertEq(usd.balanceOf(creator.addr), 10_000 ether);
+        vm.expectRevert(SealedSale.AlreadyRefunded.selector);
+        sale.withdrawReserve();
+        vm.stopPrank();
+    }
+
+    function test_erc20Pool_rejectsWrongFunding() public {
+        address usd = address(_usd());
+        vm.expectRevert(SealedSale.InvalidConfig.selector); // extra BNB would be stuck
+        this.deployErc20(usd, 1_000 ether, 0.006 ether);
+        vm.expectRevert(SealedSale.InvalidConfig.selector); // no deposit
+        this.deployErc20(usd, 0, 0.005 ether);
+        vm.expectRevert(SealedSale.InvalidConfig.selector); // a token amount with a native pool
+        this.deployErc20(address(0), 1_000 ether, 1 ether);
+        vm.expectRevert(); // more than the creator holds
+        this.deployErc20(usd, 10_001 ether, 0.005 ether);
+    }
+
     // ── 8. live-chain HCU budget (BSC testnet HCULimit: 20,000,000 per tx, 5,000,000 depth) ─────────
 
     uint256 constant LIVE_MAX_HCU_PER_TX = 20_000_000;
@@ -568,6 +649,10 @@ contract SealedSaleTest is TestFhevm {
 
     function decryptAs(euint64 h, uint256 key) external returns (uint64) {
         return decrypt(h, address(sale), key);
+    }
+
+    function deployErc20(address token, uint256 reserve, uint256 value) external {
+        _deployErc20(token, reserve, value);
     }
 
     function bidAs(Account memory who, uint64 amount) external {

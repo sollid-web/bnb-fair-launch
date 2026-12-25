@@ -27,10 +27,10 @@ import {IStrategy} from "./flap/IStrategy.sol";
 ///         Pricing: one public price = `cap / saleSupply`. If total demand > cap, every buyer is filled pro-rata
 ///         and the unfilled part is refunded as an encrypted transfer that is never decrypted on-chain.
 ///
-///         Liquidity funding is DECOUPLED from the sale: Flap's pool is seeded with native tBNB that the creator
-///         deposits at deployment (`liquidityReserve`). cUSDCMock proceeds are paid to the creator as a confidential
+///         Liquidity funding is DECOUPLED from the sale: Flap's pool is seeded with money that the creator
+///         deposits at deployment (`liquidityReserve`): native BNB, or an ERC-20 the Portal accepts (`quoteToken`). cUSDCMock proceeds are paid to the creator as a confidential
 ///         transfer; they are never converted into pool liquidity. The cUSDCMock price and the pool's opening
-///         tBNB price are therefore independent numbers, both public.
+///         price are therefore independent numbers, both public.
 ///
 ///         Every step that needs a decrypted value is two transactions, because Zama decryption is asynchronous:
 ///         mark a handle publicly decryptable (tx 1), fetch value + KMS proof off-chain, submit it (tx 2).
@@ -48,7 +48,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     /// @notice Launched tokens have 18 decimals; allocations are computed in units of 1e12 so they fit euint64.
     uint256 public constant ALLOC_SCALE = 1e12;
     /// @notice If the sale is still `Closed` (no verified reveal) or `Revealed` (launch keeps reverting, e.g. Flap's
-    ///         USD-priced liquidity floor rose above the tBNB reserve) this long after `close()`, anyone can fail it.
+    ///         USD-priced liquidity floor rose above the reserve) this long after `close()`, anyone can fail it.
     ///         Buyers then get full encrypted refunds and the creator gets the reserve back: funds are never stuck.
     uint256 public constant SETTLEMENT_TIMEOUT = 7 days;
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -67,9 +67,11 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     uint64 public immutable endTime;
     /// @notice Tokens (18 decimals) reserved for buyers. Unsold tokens are burned at launch.
     uint256 public immutable saleSupply;
-    /// @notice Tokens (18 decimals) seeded into the Flap pool next to `liquidityReserve` tBNB.
+    /// @notice Tokens (18 decimals) seeded into the Flap pool next to `liquidityReserve`.
     uint256 public immutable poolSupply;
-    /// @notice Native tBNB the creator deposited for the pool's quote side (must clear Flap's liquidity floor).
+    /// @notice Currency of the pool deposit. address(0) = native BNB.
+    IERC20 public immutable quoteToken;
+    /// @notice What the creator deposited for the pool's quote side (must clear Flap's liquidity floor).
     uint256 public immutable liquidityReserve;
     bytes32 public immutable launchSalt;
 
@@ -130,6 +132,8 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         uint64 duration;
         uint256 saleSupply;
         uint256 poolSupply;
+        IERC20 quoteToken; // pool currency; address(0) = native BNB
+        uint256 quoteReserve; // pool deposit when `quoteToken` is an ERC-20; 0 for native BNB
         bytes32 salt; // mined off-chain so the token address ends in 0x7777 (Flap requirement)
         string name;
         string symbol;
@@ -137,7 +141,9 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     }
 
     /// @param p Sale parameters.
-    /// @dev `msg.value` = Flap `SALT_LOCK_FEE` + `liquidityReserve`. The salt is locked from this contract,
+    /// @dev Native pool: `msg.value` = Flap `SALT_LOCK_FEE` + `liquidityReserve`. ERC-20 pool: `msg.value` = the fee,
+    ///      and `quoteReserve` is pulled from the creator, who approves this contract's future address first. Either
+    ///      way the deposit is locked before the first bid. The salt is locked from this contract,
     ///      because the Portal only lets the locker launch with it.
     constructor(Params memory p) payable {
         if (
@@ -148,7 +154,10 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         ) revert InvalidConfig();
 
         uint256 fee = p.portal.SALT_LOCK_FEE();
-        if (msg.value <= fee) revert InvalidConfig();
+        bool native = address(p.quoteToken) == address(0);
+        if (native ? msg.value <= fee || p.quoteReserve != 0 : msg.value != fee || p.quoteReserve == 0) {
+            revert InvalidConfig();
+        }
 
         paymentToken = p.paymentToken;
         portal = p.portal;
@@ -160,12 +169,18 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         endTime = uint64(block.timestamp) + p.duration;
         saleSupply = p.saleSupply;
         poolSupply = p.poolSupply;
-        liquidityReserve = msg.value - fee;
+        quoteToken = p.quoteToken;
+        liquidityReserve = native ? msg.value - fee : p.quoteReserve;
         launchSalt = p.salt;
         name = p.name;
         symbol = p.symbol;
         meta = p.meta;
 
+        if (!native) {
+            p.quoteToken.safeTransferFrom(msg.sender, address(this), p.quoteReserve);
+            // A token that takes a fee on transfer would leave the pool short.
+            if (p.quoteToken.balanceOf(address(this)) < p.quoteReserve) revert InvalidConfig();
+        }
         p.portal.lockSalt{value: fee}(p.salt, uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX));
     }
 
@@ -264,7 +279,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @notice Launch the token through the live Flap Portal (`launchTaxTokenV2`), seeding the pool with the
-    ///         creator's tBNB `liquidityReserve` and `poolSupply` tokens. `saleSupply` comes back to this contract
+    ///         creator's `liquidityReserve` and `poolSupply` tokens. `saleSupply` comes back to this contract
     ///         through Flap's distribution callback. Unsold sale tokens are burned. The creator is paid
     ///         `min(totalDemand, cap)` as a confidential transfer (that number is already public via the reveal).
     /// @dev This contract launches as an ordinary Portal caller: no Flap factory enablement is needed. Permissionless.
@@ -284,8 +299,11 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         });
         IPortalTypes.CreatorBuyParams memory noBuy;
 
+        bool native = address(quoteToken) == address(0);
+        if (!native) quoteToken.forceApprove(address(portal), liquidityReserve);
         launching = true;
-        (address token_, address pool_) = portal.launchTaxTokenV2{value: liquidityReserve}(p, dist, noBuy);
+        (address token_, address pool_) =
+            portal.launchTaxTokenV2{value: native ? liquidityReserve : 0}(p, dist, noBuy);
         launching = false;
         token = token_;
         pool = pool_;
@@ -377,14 +395,18 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         emit Refunded(msg.sender);
     }
 
-    /// @notice Failed sale: the creator takes back the tBNB liquidity reserve.
+    /// @notice Failed sale: the creator takes back the liquidity reserve.
     function withdrawReserve() external nonReentrant {
         if (stage != Stage.Failed) revert WrongStage(Stage.Failed, stage);
         if (msg.sender != creator) revert NotCreator();
         if (reserveWithdrawn) revert AlreadyRefunded();
         reserveWithdrawn = true;
-        (bool ok,) = creator.call{value: liquidityReserve}("");
-        if (!ok) revert NativeTransferFailed();
+        if (address(quoteToken) == address(0)) {
+            (bool ok,) = creator.call{value: liquidityReserve}("");
+            if (!ok) revert NativeTransferFailed();
+        } else {
+            quoteToken.safeTransfer(creator, liquidityReserve);
+        }
         emit ReserveWithdrawn(liquidityReserve);
     }
 
@@ -414,7 +436,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         p.meta = meta;
         p.totalSupply = saleSupply + poolSupply;
         p.salt = launchSalt;
-        p.quoteToken = address(0); // native tBNB
+        p.quoteToken = address(quoteToken);
         p.dexId = 0;
         p.poolQuote = liquidityReserve;
         p.poolToken = poolSupply;

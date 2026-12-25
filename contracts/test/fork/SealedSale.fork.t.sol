@@ -30,6 +30,8 @@ contract SealedSaleForkTest is TestFhevm {
     IPortal constant PORTAL = IPortal(0x000042108465206185A077Edc3F3fd2b49060000);
     IERC7984 constant CUSDC = IERC7984(0xbD875FBC6048461f703691793049Da082CeF9e78);
     IUSDCMock constant USDC = IUSDCMock(0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC);
+    /// Flap's own test dollar: open mint, accepted by the live Portal as a pool currency at $1.
+    IUSDCMock constant FLAP_USD = IUSDCMock(0x190C989D5665a0e404B444b53CAE9AbCfb600157);
     address constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
     uint64 constant CAP = 200e6;
@@ -62,10 +64,11 @@ contract SealedSaleForkTest is TestFhevm {
     }
 
     function _deploy(uint64 minRaise) internal {
-        _deploy(minRaise, 0);
+        _deploy(minRaise, 0, 0);
     }
 
-    function _deploy(uint64 minRaise, uint64 maxBidPerWallet) internal {
+    /// `usdReserve` 0 = native tBNB pool of `RESERVE`.
+    function _deploy(uint64 minRaise, uint64 maxBidPerWallet, uint256 usdReserve) internal {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: CUSDC,
             portal: PORTAL,
@@ -76,6 +79,8 @@ contract SealedSaleForkTest is TestFhevm {
             duration: 10 minutes,
             saleSupply: SALE_SUPPLY,
             poolSupply: 800_000 ether,
+            quoteToken: IERC20(usdReserve == 0 ? address(0) : address(FLAP_USD)),
+            quoteReserve: usdReserve,
             salt: FlapSalt.mine(address(PORTAL), uint256(minRaise)),
             name: "Sealed Fork",
             symbol: "SFORK",
@@ -83,7 +88,11 @@ contract SealedSaleForkTest is TestFhevm {
         });
         vm.deal(creator.addr, 10 ether);
         vm.startPrank(creator.addr);
-        sale = new SealedSale{value: PORTAL.SALT_LOCK_FEE() + RESERVE}(p);
+        if (usdReserve != 0) {
+            FLAP_USD.mint(creator.addr, usdReserve);
+            FLAP_USD.approve(vm.computeCreateAddress(creator.addr, vm.getNonce(creator.addr)), usdReserve);
+        }
+        sale = new SealedSale{value: PORTAL.SALT_LOCK_FEE() + (usdReserve == 0 ? RESERVE : 0)}(p);
         vm.stopPrank();
     }
 
@@ -146,9 +155,9 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(IERC20(token).balanceOf(address(sale)), 0);
     }
 
-    /// The Batch 2 shape: 100 cUSDC limit, and a whale that tries to bid 1,000.
+    /// The Batch 2 shape: 1,000 test USD pool, 100 cUSDC limit, and a whale that tries to bid 1,000.
     function test_fork_walletLimit_whaleGetsOneThird() public {
-        _deploy(100e6, 100e6);
+        _deploy(100e6, 100e6, 1_000 ether);
         Account memory carol = makeAccount("fork-carol");
         _onboardAndBid(alice, 1_000e6);
         _onboardAndBid(bob, 100e6);
@@ -156,10 +165,34 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(_bal(alice), 900e6, "only the limit left the whale's wallet");
 
         assertEq(_revealAndLaunch(), 300e6);
+        assertEq(IERC20(address(FLAP_USD)).balanceOf(address(sale)), 0, "the whole deposit went to the launch");
+        assertEq(IERC20(address(FLAP_USD)).balanceOf(sale.pool()), 1_000 ether, "and into the pool");
         uint256 whale = _claim(alice);
         assertEq(whale, _claim(bob));
         assertEq(whale, _claim(carol));
         assertApproxEqAbs(whale, SALE_SUPPLY / 3, 1e12);
+    }
+
+    /// Flap's floor at this split is $937.50. Just below it the launch reverts, and the timeout returns everything.
+    function test_fork_usdPoolBelowFloor_everyoneGetsTheirMoneyBack() public {
+        _deploy(100e6, 0, 937 ether);
+        _onboardAndBid(alice, 60e6);
+        _onboardAndBid(bob, 80e6);
+        vm.warp(sale.endTime());
+        sale.close();
+        (uint64 total, bytes memory proof) = decryptPublicWithSignatures(sale.totalDemandHandle());
+        sale.revealTotal(abi.encode(total), proof);
+        vm.expectRevert(abi.encodeWithSelector(0xa32ef056, 937 ether, 937.5 ether));
+        sale.launchOnFlap();
+
+        vm.warp(block.timestamp + 7 days);
+        sale.failAfterTimeout();
+        vm.prank(alice.addr);
+        sale.refund();
+        assertEq(_bal(alice), 60e6);
+        vm.prank(creator.addr);
+        sale.withdrawReserve();
+        assertEq(IERC20(address(FLAP_USD)).balanceOf(creator.addr), 937 ether);
     }
 
     function test_fork_undersubscribed_burnsUnsoldThroughTaxToken() public {

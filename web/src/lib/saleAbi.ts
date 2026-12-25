@@ -54,6 +54,16 @@ export const saleAbi = [
             "internalType": "uint256"
           },
           {
+            "name": "quoteToken",
+            "type": "address",
+            "internalType": "contract IERC20"
+          },
+          {
+            "name": "quoteReserve",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "salt",
             "type": "bytes32",
             "internalType": "bytes32"
@@ -487,6 +497,19 @@ export const saleAbi = [
         "name": "",
         "type": "address",
         "internalType": "contract IPortal"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quoteToken",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IERC20"
       }
     ],
     "stateMutability": "view"

@@ -4,8 +4,13 @@ pragma solidity ^0.8.27;
 import {Script, console} from "forge-std/Script.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
 import {SealedSale} from "../src/SealedSale.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPortal} from "../src/flap/IPortal.sol";
 import {FlapSalt} from "./FlapSalt.sol";
+
+interface ITestUsd is IERC20 {
+    function mint(address to, uint256 amount) external;
+}
 
 /// @notice Gate 2B deployment of one SealedSale on BSC testnet (chain 97).
 /// @dev Dry run (no key, no broadcast):  forge script script/Deploy.s.sol --fork-url $RPC --sender <deployer>
@@ -14,10 +19,12 @@ import {FlapSalt} from "./FlapSalt.sol";
 contract Deploy is Script {
     IPortal constant PORTAL = IPortal(0x000042108465206185A077Edc3F3fd2b49060000);
     IERC7984 constant CUSDC = IERC7984(0xbD875FBC6048461f703691793049Da082CeF9e78);
+    /// Flap's test dollar (18 decimals, open mint), accepted by the Portal as a pool currency at $1.
+    ITestUsd constant FLAP_USD = ITestUsd(0x190C989D5665a0e404B444b53CAE9AbCfb600157);
 
     function run() external returns (SealedSale sale) {
         require(block.chainid == 97, "BSC testnet only");
-        uint256 reserve = vm.envOr("RESERVE_WEI", uint256(1.6 ether));
+        uint256 reserve = vm.envOr("RESERVE_USD_WEI", uint256(1_000 ether)); // floor at this split: 937.50
         uint64 duration = uint64(vm.envOr("DURATION_SECONDS", uint256(15 minutes)));
 
         uint64 maxBid = uint64(vm.envOr("MAX_BID_PER_WALLET", uint256(100e6))); // 100 cUSDC; 0 = no limit
@@ -33,22 +40,29 @@ contract Deploy is Script {
             duration: duration,
             saleSupply: 200_000 ether,
             poolSupply: 800_000 ether,
+            quoteToken: FLAP_USD,
+            quoteReserve: reserve,
             salt: salt,
             name: "SealedSale Demo",
             symbol: "SEALD",
             meta: ""
         });
 
-        uint256 value = PORTAL.SALT_LOCK_FEE() + reserve;
+        uint256 fee = PORTAL.SALT_LOCK_FEE();
         uint256 key = vm.envOr("DEPLOYER_KEY", uint256(0));
+        address deployer = key == 0 ? msg.sender : vm.addr(key);
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2); // after mint and approve
         if (key == 0) vm.startBroadcast();
         else vm.startBroadcast(key);
-        sale = new SealedSale{value: value}(p);
+        FLAP_USD.mint(deployer, reserve);
+        FLAP_USD.approve(predicted, reserve);
+        sale = new SealedSale{value: fee}(p);
         vm.stopBroadcast();
+        require(address(sale) == predicted, "unexpected sale address");
 
         console.log("SealedSale     :", address(sale));
         console.log("token (pred.)  :", FlapSalt.predict(address(PORTAL), salt));
-        console.log("value sent     :", value);
+        console.log("pool deposit   :", reserve);
         console.log("endTime        :", sale.endTime());
     }
 }
