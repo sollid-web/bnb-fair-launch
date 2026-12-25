@@ -38,10 +38,11 @@ Zama decryption is asynchronous: a handle is marked publicly decryptable in tx 1
 | Failure | `refund()` (encrypted, full bid), `withdrawReserve()` (creator), `failAfterTimeout()` | Buyer / creator / anyone |
 
 ## Liquidity is decoupled from settlement
-- The Flap pool's quote side is **native tBNB the creator deposits at deployment** (`liquidityReserve`, `msg.value − SALT_LOCK_FEE`). It must clear Flap's creation floor: $750 × totalSupply / poolToken (Flap docs). With 50% of the supply in the pool that is $1,500 = 2.5 tBNB at the Portal's $600/tBNB testnet price; with 100% it would be $750 = 1.25 tBNB. Verified on forks: 2.49 tBNB reverts, 2.50 passes at the 50/50 split. The deploy reserve is re-checked on a fork right before deploying.
+- The creator locks the pool deposit (`liquidityReserve`) **at deployment, before the first bid**. It can be native BNB or any ERC-20 the Portal accepts (`quoteToken`). On testnet we use Flap's test dollar `0x190C989D5665a0e404B444b53CAE9AbCfb600157`, which anyone can mint for free.
+- It must clear Flap's creation floor: $750 × totalSupply / poolToken (Flap docs). With 80% of the supply in the pool that is $937.50. We deposit 1,000. On a fork, 937 reverts, and after the timeout everyone gets their money back (`test_fork_usdPoolBelowFloor_everyoneGetsTheirMoneyBack`).
 - cUSDCMock proceeds (`min(total, cap)`, already public via the reveal) are paid to the creator as a **confidential transfer** and are never converted into pool liquidity.
-- The cUSDCMock sale price and the pool's opening tBNB price are therefore two independent, public numbers. The creator chooses both.
-- If the floor rises above the reserve before launch (e.g. the tBNB price drops), `launchOnFlap()` reverts. After `SETTLEMENT_TIMEOUT` (7 days from close), anyone can fail the sale: buyers get full refunds and the creator gets the reserve back.
+- The cUSDCMock sale price and the pool's opening price are therefore two independent, public numbers. The creator chooses both.
+- If the floor rises above the reserve before launch (e.g. the BNB price drops), `launchOnFlap()` reverts. After `SETTLEMENT_TIMEOUT` (7 days from close), anyone can fail the sale: buyers get full refunds and the creator gets the reserve back.
 
 ## Flap integration
 - The sale contract locks its own salt in the constructor and calls the live Portal's `launchTaxTokenV2` as an ordinary caller. This needs **no Flap factory enablement**. It was proven on a fork of the live Portal v1.3.0 with no privileged calls.

@@ -1,6 +1,8 @@
 # Gate 2B: live proof on BSC testnet (chain 97)
 
-Status: **zero-cost checks PASS. Live run waiting for the funded throwaway deployer.**
+> **Current setup (2026-12-25):** the pool deposit is 1,000 of Flap's free test dollar (`RESERVE_USD_WEI`), not tBNB, and each wallet can bid at most 100 cUSDC. A full run costs about 0.01 tBNB. The tBNB amounts below are from the earlier plan.
+
+Status: Batch 1 (failed sale, full refunds) is recorded in [LIVE_PROOF_BATCH1.md](LIVE_PROOF_BATCH1.md). Batch 2 (successful sale) is recorded in [LIVE_PROOF.md](LIVE_PROOF.md), including whether it is complete.
 
 All tooling is in `ops/sealedsale.mjs` (Node 22, `@zama-fhe/sdk` 3.9.2, viem) and `contracts/script/Deploy.s.sol`.
 Keys are stored in `~/.sealedsale/*.json` (chmod 600), outside the repo. They are never printed, logged or committed.
@@ -49,35 +51,26 @@ Deploy configuration since 2026-12-21: 80% pool / 20% sale, cap 200 cUSDC, minim
 
 `forge script script/Deploy.s.sol` deployed SealedSale, locked the Flap salt (token address mined to end in `…7777`) and sent 2.605 tBNB (rehearsed with the earlier 50/50 settings). It used 4.20M gas; at the live 0.11 gwei that is about 0.0005 tBNB.
 
-## 2. Funding needed (minimum)
+## 2. Funding needed for the current setup
 
-| Use | tBNB |
-|---|---|
-| Pool liquidity reserve (floor 1.5625 at the 80/20 split) | 1.600 |
-| Flap `SALT_LOCK_FEE` | 0.005 |
-| Gas for two buyer wallets (0.01 each, about 10x the expected use) | 0.020 |
-| Deployer gas and margin (deploy, close, reveal, launch) | 0.075 |
-| **Total for `0x6bd4995B00D16ff56E314e5AF759c95A627bc1F4`** | **1.70** |
+The pool deposit is free test money, minted by the deploy script. tBNB pays for the 0.005 salt fee and gas only.
 
-## 3. Live run (to be filled in from `ops/.state.json` after the run)
+## 3. How to repeat the live run
 
-Command order:
 ```
-cd contracts && RESERVE_WEI=1600000000000000000 forge test --match-path test/fork/SealedSale.fork.t.sol   # floor re-check
-DEPLOYER_KEY=$(jq -r '.[0].private_key' ~/.sealedsale/deployer.json) \
-  forge script script/Deploy.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast
-cd ../ops
-node sealedsale.mjs buyers && node sealedsale.mjs fund-buyers 0.01
-node sealedsale.mjs bid a 1000     # above the 100 limit per wallet on purpose: only 100 counts
-node sealedsale.mjs bid b 100
-node sealedsale.mjs bid c 80       # 280 in total, above the 200 cap, so everyone gets a partial refund
-node sealedsale.mjs close          # after endTime (15 min)
+cd contracts
+DURATION_SECONDS=1500 DEPLOYER_KEY=$(jq -r '.[0].private_key' ~/.sealedsale/deployer.json) \
+  forge script script/Deploy.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast --slow
+cd ../ops                          # move an older .state.json away first
+node sealedsale.mjs buyers && node sealedsale.mjs fund-buyers
+node sealedsale.mjs bid a 80
+node sealedsale.mjs bid b 1000     # above the 100 limit per wallet on purpose: only 100 counts
+node sealedsale.mjs bid c 100      # 280 in total, above the 200 cap, so everyone gets a partial refund
+node sealedsale.mjs close          # after endTime
 node sealedsale.mjs reveal
 node sealedsale.mjs launch
-node sealedsale.mjs request-claim a && node sealedsale.mjs claim a
-node sealedsale.mjs request-claim b && node sealedsale.mjs claim b
+node sealedsale.mjs request-claim a && node sealedsale.mjs claim a    # same for b and c
+node sealedsale.mjs proof
 ```
 
-| Step | Tx | BscScan |
-|---|---|---|
-| _pending funding_ | | |
+In the recorded Batch 2 run, buyer A's steps, the reveal and the launch go through the public website instead of these commands.

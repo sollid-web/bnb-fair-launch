@@ -14,6 +14,16 @@
 | pool deposit: mint Flap test USD | 150530531 | [0xe6102e7e8f47e3e41dab119af1f6cfd0083a31f73e7df18dc6cb0b1ca7eadbe7](https://testnet.bscscan.com/tx/0xe6102e7e8f47e3e41dab119af1f6cfd0083a31f73e7df18dc6cb0b1ca7eadbe7) |
 | pool deposit: approve Flap test USD | 150530536 | [0x021c4e694e12b0c75e4f16d583a9f5aa0f541afb8a14037cd5f0ff5a00b6b6b2](https://testnet.bscscan.com/tx/0x021c4e694e12b0c75e4f16d583a9f5aa0f541afb8a14037cd5f0ff5a00b6b6b2) |
 | fund buyer-c | 150530550 | [0x522438fd059ca68f9de58b9dc0f0de65d11a8827b0a07c9ec305269d5c32d415](https://testnet.bscscan.com/tx/0x522438fd059ca68f9de58b9dc0f0de65d11a8827b0a07c9ec305269d5c32d415) |
+| buyer-b mint USDCMock | 150530602 | [0x7503c616549fa17a52f19ff2076702ba52ccb5581cd5ab938aecb447807a900e](https://testnet.bscscan.com/tx/0x7503c616549fa17a52f19ff2076702ba52ccb5581cd5ab938aecb447807a900e) |
+| buyer-b approve cUSDCMock | 150530612 | [0xaec3e4241409d299bb0d8b9f21ff5a27419298769b9e9ffd172594086f33395d](https://testnet.bscscan.com/tx/0xaec3e4241409d299bb0d8b9f21ff5a27419298769b9e9ffd172594086f33395d) |
+| buyer-b wrap to cUSDCMock | 150530621 | [0xac4d1254b6369d8817fb3287ca0010a77d57eb2c3acd9ae679386e40a6c5b04e](https://testnet.bscscan.com/tx/0xac4d1254b6369d8817fb3287ca0010a77d57eb2c3acd9ae679386e40a6c5b04e) |
+| buyer-b setOperator(sale) | 150530631 | [0x471ed2f95ec4bfc2a8797a60ae31ac2bbe23f25e67560f6a8ac9255022181f56](https://testnet.bscscan.com/tx/0x471ed2f95ec4bfc2a8797a60ae31ac2bbe23f25e67560f6a8ac9255022181f56) |
+| buyer-b bid (encrypted) | 150530660 | [0xe04c7a158979306f733e231e931c502cc20376d50046a19162ba019755041afe](https://testnet.bscscan.com/tx/0xe04c7a158979306f733e231e931c502cc20376d50046a19162ba019755041afe) |
+| buyer-c mint USDCMock | 150530976 | [0xf0a4e5a65883e1f7ace5f9bb30f0c8ac27517a1437153cb679a916830829e5ae](https://testnet.bscscan.com/tx/0xf0a4e5a65883e1f7ace5f9bb30f0c8ac27517a1437153cb679a916830829e5ae) |
+| buyer-c approve cUSDCMock | 150530986 | [0x7eb619bd15d2d8b49a05822941511591c7d1b0bb5f67334e8f55f26d465a872e](https://testnet.bscscan.com/tx/0x7eb619bd15d2d8b49a05822941511591c7d1b0bb5f67334e8f55f26d465a872e) |
+| buyer-c wrap to cUSDCMock | 150530996 | [0x74012fc02cf081a8d6b55785af9f24035685e27a6319d8ad66b156997cc428c6](https://testnet.bscscan.com/tx/0x74012fc02cf081a8d6b55785af9f24035685e27a6319d8ad66b156997cc428c6) |
+| buyer-c setOperator(sale) | 150531005 | [0xab974525d1d26aa942936a9b1fa3a61dd3599b91ed98b49a5963cda9d614c2a4](https://testnet.bscscan.com/tx/0xab974525d1d26aa942936a9b1fa3a61dd3599b91ed98b49a5963cda9d614c2a4) |
+| buyer-c bid (encrypted) | 150531034 | [0x308fc45de56c09d88ea26406cedfa0f7718fa50f0fe0432d76d1176674a33718](https://testnet.bscscan.com/tx/0x308fc45de56c09d88ea26406cedfa0f7718fa50f0fe0432d76d1176674a33718) |
 
 The web app reads this block at build time:
 
@@ -26,7 +36,7 @@ The web app reads this block at build time:
   "steps": {
     "deploy": "0xf0b1c251c3cf9a08ab38873b924764a44ae4c184f59f1b990c65ff8ec16fe515",
     "bidA": null,
-    "bidB": null,
+    "bidB": "0xe04c7a158979306f733e231e931c502cc20376d50046a19162ba019755041afe",
     "close": null,
     "reveal": null,
     "launch": null,

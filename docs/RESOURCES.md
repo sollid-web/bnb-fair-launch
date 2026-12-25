@@ -36,4 +36,4 @@ Every submission needs: **codebase link, app website, X post, video pitch**.
 2. **Flap quote token:** only enabled `(DIRECT_V2_POOL_TAX, quote)` pairs launch; native BNB is the safe choice.
 3. **Four.meme:** the OpenFour Builder Guide is a Notion page (not reachable from this environment); read it in a browser. Track deadline "pending".
 4. **Zama office hours:** Tue Dec 22 2026, 10:00 UTC (https://luma.com/zama-bnb-workshop).
-5. Can one project enter several tracks? Not stated on the HackQuest page (re-read 2026-12-25; it says "Choose a partner track"). The organizers have not answered.
+5. Can one project enter several tracks? HackQuest's submission form takes one track (`selectionMode: single`, read 2026-12-25). **We enter Zama.**

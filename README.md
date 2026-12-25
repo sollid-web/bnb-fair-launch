@@ -2,7 +2,7 @@
 
 Bots can't snipe what they can't see. Buyers commit **encrypted** cUSDCMock bids (Zama FHE). After the deadline, only the **total demand** is revealed, by Zama's threshold KMS with a proof checked on-chain. The token then launches on **Flap Pool Launch**, everyone pays the same price, no wallet can bid past the seller's public limit, and oversubscribed buyers get their unfilled amount back as an encrypted transfer.
 
-BNB Privacy Hackathon entry, Zama (Confidential Onchain Finance) and Flap (Privacy-Powered Token Launches) tracks.
+BNB Privacy Hackathon entry for the **Zama track (Confidential Onchain Finance)**. The token launch goes through Flap Pool Launch.
 
 ## What makes it different
 | | SealedSale | ZeroBook Launch | SealedRate |

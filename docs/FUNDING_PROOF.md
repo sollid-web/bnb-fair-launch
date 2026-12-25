@@ -1,4 +1,6 @@
-# Why the live run needs a 1.6 tBNB pool reserve
+# Pool deposit in tBNB: why it takes 1.6
+
+> **No longer needed (2026-12-25).** The Portal also accepts Flap's free test dollar, so the live run uses that and tBNB only pays for gas and the 0.005 salt fee. This page stays as the record for a tBNB pool.
 
 Run on 2026-12-22 against a live fork of BSC testnet, around block 149,999,500. Split: 80% of the supply to the Flap pool, 20% to bidders, as in [`Deploy.s.sol`](../contracts/script/Deploy.s.sol). Test: [`SealedSale.fork.t.sol`](../contracts/test/fork/SealedSale.fork.t.sol), which launches through the Flap Portal at `0x000042108465206185A077Edc3F3fd2b49060000`.
 
