@@ -162,7 +162,8 @@ async function rehearse(part) {
     before.a += load; // the late bid had already loaded cUSDC, which stays in A's wallet
     await run("close");
     const total = await op.provenValue(await read("totalDemandHandle"));
-    await refused("a forged total is rejected", /KMSInvalidSigner|InvalidKMSSignatures/, () =>
+    // 0x6475522d is KMSInvalidSigner, raised by Zama's contract, so our ABI has no name for it.
+    await refused("a forged total is rejected", /0x6475522d/, () =>
       quiet(() => op.send("forged reveal", account("c"), { address: op.saleAddress(), abi: op.SALE_ABI, functionName: "revealTotal", args: [encodeAbiParameters([{ type: "uint256" }], [total.value + 1n]), total.proof] })));
     await run("reveal");
     same("the total is 280, so B's 1,000 counted as 100", await read("totalDemand"), 280_000_000n);
