@@ -7,16 +7,19 @@ import {console} from "forge-std/console.sol";
 import {euint64, externalEuint64} from "encrypted-types/EncryptedTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
+import {ERC7984ERC20Wrapper} from "@openzeppelin/confidential-contracts/token/ERC7984/extensions/ERC7984ERC20Wrapper.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {SealedSale} from "src/SealedSale.sol";
+import {ConfidentialLaunchToken, ConfidentialLaunchTokenFactory} from "src/ConfidentialLaunchToken.sol";
 import {IPortal} from "src/flap/IPortal.sol";
 import {MockConfidentialToken} from "./mocks/MockConfidentialToken.sol";
-import {MockLaunchToken, MockPortal, ReentrantLaunchToken} from "./mocks/MockPortal.sol";
+import {MockLaunchToken, MockPortal} from "./mocks/MockPortal.sol";
 
 /// Gate 2A unit tests: in-memory FHEVM stack, Flap Portal stand-in. The live-Portal path is in test/fork/.
 contract SealedSaleTest is TestFhevm {
     MockConfidentialToken usdc;
     MockPortal portal;
+    ConfidentialLaunchTokenFactory factory;
     SealedSale sale;
 
     Account creator;
@@ -39,6 +42,7 @@ contract SealedSaleTest is TestFhevm {
         carol = makeAccount("carol");
         usdc = new MockConfidentialToken();
         portal = new MockPortal();
+        factory = new ConfidentialLaunchTokenFactory();
         sale = _deploySale(2);
     }
 
@@ -52,6 +56,7 @@ contract SealedSaleTest is TestFhevm {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: IERC7984(address(usdc)),
             portal: IPortal(address(portal)),
+            tokenFactory: factory,
             cap: CAP,
             minRaise: MIN_RAISE,
             minBidders: minBidders,
@@ -94,14 +99,36 @@ contract SealedSaleTest is TestFhevm {
         sale.revealTotal(abi.encode(total), proof);
     }
 
-    function _claim(Account memory who) internal returns (uint256 tokens) {
-        vm.startPrank(who.addr);
-        sale.requestClaim();
-        vm.stopPrank();
-        (uint64 units, bytes memory proof) = decryptPublicWithSignatures(sale.allocHandle(who.addr));
-        uint256 before = IERC20(sale.token()).balanceOf(who.addr);
-        sale.claim(who.addr, abi.encode(units), proof);
-        tokens = IERC20(sale.token()).balanceOf(who.addr) - before;
+    /// Claims, and returns the private balance the buyer can read, in 18-decimal token units.
+    function _claim(Account memory who) internal returns (uint256) {
+        vm.prank(who.addr);
+        sale.claim();
+        return uint256(_tokens(who)) * sale.ALLOC_SCALE();
+    }
+
+    function _tokens(Account memory who) internal returns (uint64) {
+        ConfidentialLaunchToken c = sale.confidentialToken();
+        return decrypt(c.confidentialBalanceOf(who.addr), address(c), who.key);
+    }
+
+    /// Alice bids 600, Bob 400, and the token launches: 300,000 and 200,000 tokens.
+    function _launched() internal returns (ConfidentialLaunchToken c, IERC20 token) {
+        _fundAndApprove(alice, 600e6);
+        _fundAndApprove(bob, 400e6);
+        _bid(alice, 600e6);
+        _bid(bob, 400e6);
+        _closeAndReveal();
+        sale.launchOnFlap();
+        return (sale.confidentialToken(), IERC20(sale.token()));
+    }
+
+    /// First half of a conversion to public tokens: burn, and fetch the proof.
+    function _unwrap(Account memory who, uint64 units) internal returns (bytes32 id, uint64 clear, bytes memory proof) {
+        ConfidentialLaunchToken c = sale.confidentialToken();
+        (externalEuint64 enc, bytes memory inputProof) = encryptUint64(units, address(c), who.addr);
+        vm.prank(who.addr);
+        id = c.unwrap(who.addr, who.addr, enc, inputProof);
+        (clear, proof) = decryptPublicWithSignatures(euint64.wrap(id));
     }
 
     function _balance(Account memory who) internal returns (uint64) {
@@ -300,30 +327,23 @@ contract SealedSaleTest is TestFhevm {
 
     // ── 4. double claim / double refund / re-entrancy ────────────────────────
 
-    function test_doubleClaimAndDoubleRequestRevert() public {
-        _fundAndApprove(alice, 600e6);
-        _fundAndApprove(bob, 600e6);
-        _bid(alice, 600e6);
-        _bid(bob, 600e6);
-        _closeAndReveal();
-        sale.launchOnFlap();
-
-        vm.prank(alice.addr);
-        sale.requestClaim();
-        vm.expectRevert(SealedSale.AlreadyRequested.selector);
-        vm.prank(alice.addr);
-        sale.requestClaim();
-
-        (uint64 units, bytes memory proof) = decryptPublicWithSignatures(sale.allocHandle(alice.addr));
-        sale.claim(alice.addr, abi.encode(units), proof);
+    function test_doubleClaimAndClaimWithoutBidRevert() public {
+        _launched();
+        _claim(alice);
         vm.expectRevert(SealedSale.AlreadyClaimed.selector);
-        sale.claim(alice.addr, abi.encode(units), proof);
-
-        vm.expectRevert(SealedSale.ClaimNotRequested.selector);
-        sale.claim(bob.addr, abi.encode(units), proof);
+        vm.prank(alice.addr);
+        sale.claim();
         vm.expectRevert(SealedSale.NoBid.selector);
         vm.prank(carol.addr);
-        sale.requestClaim();
+        sale.claim();
+    }
+
+    function test_claimBeforeLaunchReverts() public {
+        _fundAndApprove(alice, 600e6);
+        _bid(alice, 600e6);
+        vm.expectRevert(abi.encodeWithSelector(SealedSale.WrongStage.selector, SealedSale.Stage.Launched, SealedSale.Stage.Open));
+        vm.prank(alice.addr);
+        sale.claim();
     }
 
     function test_doubleRefundReverts() public {
@@ -338,24 +358,16 @@ contract SealedSaleTest is TestFhevm {
         sale.refund();
     }
 
-    function test_claimIsNotReentrant() public {
-        portal.setUseReentrantToken(true);
+    /// The launched token calls the sale back while it is being moved into its private form.
+    function test_launchIsNotReentrant() public {
+        portal.setReentry(abi.encodeCall(SealedSale.claim, ()));
         _fundAndApprove(alice, 600e6);
         _fundAndApprove(bob, 600e6);
         _bid(alice, 600e6);
         _bid(bob, 600e6);
         _closeAndReveal();
-        sale.launchOnFlap();
-
-        vm.prank(alice.addr);
-        sale.requestClaim();
-        (uint64 units, bytes memory proof) = decryptPublicWithSignatures(sale.allocHandle(alice.addr));
-        // Token calls back into claim() for bob while the sale is transferring to alice.
-        ReentrantLaunchToken(sale.token()).arm(
-            address(sale), abi.encodeCall(SealedSale.claim, (bob.addr, abi.encode(units), proof))
-        );
         vm.expectRevert(ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
-        sale.claim(alice.addr, abi.encode(units), proof);
+        sale.launchOnFlap();
     }
 
     function test_distributionCallbackOnlyFromPortalDuringLaunch() public {
@@ -406,18 +418,6 @@ contract SealedSaleTest is TestFhevm {
 
         sale.revealTotal(abi.encode(total), proof);
         assertEq(sale.totalDemand(), 1_200e6);
-        sale.launchOnFlap();
-
-        vm.prank(alice.addr);
-        sale.requestClaim();
-        vm.prank(bob.addr);
-        sale.requestClaim();
-        (uint64 aliceUnits, bytes memory aliceProof) = decryptPublicWithSignatures(sale.allocHandle(alice.addr));
-        (uint64 bobUnits,) = decryptPublicWithSignatures(sale.allocHandle(bob.addr));
-        vm.expectRevert(); // bob reuses alice's proof with his own (smaller) value
-        sale.claim(bob.addr, abi.encode(bobUnits), aliceProof);
-        vm.expectRevert(); // bob claims alice's larger allocation with alice's proof
-        sale.claim(bob.addr, abi.encode(aliceUnits), aliceProof);
     }
 
     // ── 7. zero operator visibility ──────────────────────────────────────────
@@ -523,6 +523,7 @@ contract SealedSaleTest is TestFhevm {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: IERC7984(address(usdc)),
             portal: IPortal(address(portal)),
+            tokenFactory: factory,
             cap: CAP,
             minRaise: MIN_RAISE,
             minBidders: 2,
@@ -595,6 +596,123 @@ contract SealedSaleTest is TestFhevm {
         this.deployErc20(usd, 10_001 ether, 0.005 ether);
     }
 
+    // ── private claims ───────────────────────────────────────────────────────
+
+    function test_claim_onlyTheBuyerCanReadTheirTokens() public {
+        (ConfidentialLaunchToken c, IERC20 token) = _launched();
+        assertEq(_claim(alice), 300_000 ether);
+        assertEq(_claim(bob), 200_000 ether);
+        assertEq(token.balanceOf(alice.addr), 0, "nothing public moved");
+        assertEq(token.balanceOf(address(c)), SALE_SUPPLY, "every private token is backed");
+
+        euint64 h = c.confidentialBalanceOf(alice.addr);
+        vm.expectRevert();
+        this.decryptTokensAs(h, creator.key);
+        vm.expectRevert();
+        this.decryptTokensAs(h, bob.key);
+        vm.expectRevert();
+        this.publicDecryptHandle(h);
+    }
+
+    function test_claim_convertsAnyPartToPublicTokens() public {
+        (ConfidentialLaunchToken c, IERC20 token) = _launched();
+        _claim(alice);
+        (bytes32 id, uint64 clear, bytes memory proof) = _unwrap(alice, 100_000e6);
+        vm.prank(carol.addr); // anyone may finish it, and the tokens still go to alice
+        c.finalizeUnwrap(id, clear, proof);
+        assertEq(token.balanceOf(alice.addr), 100_000 ether);
+        assertEq(token.balanceOf(carol.addr), 0);
+        assertEq(_tokens(alice), 200_000e6, "the rest stays private");
+    }
+
+    /// Asking for more than you hold burns nothing and pays nothing.
+    function test_claim_cannotConvertMoreThanYouHold() public {
+        (ConfidentialLaunchToken c, IERC20 token) = _launched();
+        _claim(alice);
+        (bytes32 id, uint64 clear, bytes memory proof) = _unwrap(alice, 300_000e6 + 1);
+        assertEq(clear, 0);
+        c.finalizeUnwrap(id, clear, proof);
+        assertEq(token.balanceOf(alice.addr), 0);
+        assertEq(_tokens(alice), 300_000e6);
+    }
+
+    function test_theft_conversionProofCannotBeReused() public {
+        (ConfidentialLaunchToken c, IERC20 token) = _launched();
+        _claim(alice);
+        _claim(bob);
+        (bytes32 id, uint64 clear, bytes memory proof) = _unwrap(bob, 100_000e6);
+        vm.expectRevert(); // inflated amount
+        c.finalizeUnwrap(id, clear + 1, proof);
+        c.finalizeUnwrap(id, clear, proof);
+        vm.expectRevert(abi.encodeWithSelector(ERC7984ERC20Wrapper.InvalidUnwrapRequest.selector, id));
+        vm.prank(carol.addr);
+        c.finalizeUnwrap(id, clear, proof);
+        assertEq(token.balanceOf(address(c)), 400_000 ether, "alice is still fully backed");
+    }
+
+    function test_theft_saleTotalIsNotAConversionReceipt() public {
+        (ConfidentialLaunchToken c,) = _launched();
+        euint64 h = sale.totalDemandHandle();
+        (uint64 clear, bytes memory proof) = decryptPublicWithSignatures(h);
+        bytes32 id = euint64.unwrap(h);
+        vm.expectRevert(abi.encodeWithSelector(ERC7984ERC20Wrapper.InvalidUnwrapRequest.selector, id));
+        vm.prank(carol.addr);
+        c.finalizeUnwrap(id, clear, proof);
+    }
+
+    function test_theft_strangerCannotMoveOrConvertABuyersTokens() public {
+        (ConfidentialLaunchToken c,) = _launched();
+        _claim(alice);
+        (externalEuint64 enc, bytes memory proof) = encryptUint64(1e6, address(c), carol.addr);
+        vm.startPrank(carol.addr);
+        vm.expectRevert();
+        c.unwrap(alice.addr, carol.addr, enc, proof);
+        vm.expectRevert();
+        c.confidentialTransferFrom(alice.addr, carol.addr, enc, proof);
+        euint64 h = c.confidentialBalanceOf(alice.addr);
+        vm.expectRevert();
+        c.confidentialTransfer(carol.addr, h);
+        vm.stopPrank();
+    }
+
+    function test_rejectsMissingTokenFactory() public {
+        factory = ConfidentialLaunchTokenFactory(address(0));
+        vm.expectRevert(SealedSale.InvalidConfig.selector);
+        this.deploySale();
+    }
+
+    /// A short ERC-7984 transfer sends an encrypted zero instead of failing, so one rounding slip would silently cost
+    /// the last buyer everything. Any three bids must each receive exactly their rounded-down share and refund.
+    /// forge-config: default.fuzz.runs = 200
+    function testFuzz_everyClaimIsPaidInFull(uint64 a, uint64 b, uint64 c) public {
+        a = uint64(bound(a, 1, 3_000e6));
+        b = uint64(bound(b, 1, 3_000e6));
+        c = uint64(bound(c, MIN_RAISE, 3_000e6));
+        _fundAndApprove(alice, a);
+        _fundAndApprove(bob, b);
+        _fundAndApprove(carol, c);
+        _bid(alice, a);
+        _bid(bob, b);
+        _bid(carol, c);
+        uint256 total = _closeAndReveal();
+        sale.launchOnFlap();
+
+        uint256 left = IERC20(sale.token()).balanceOf(address(sale.confidentialToken()));
+        uint256 denominator = total > CAP ? total : CAP;
+        uint256 over = total > CAP ? total - CAP : 0;
+        Account[3] memory who = [alice, bob, carol];
+        uint64[3] memory bids = [a, b, c];
+        for (uint256 i; i < 3; ++i) {
+            uint256 got = _claim(who[i]);
+            assertEq(got, uint256(bids[i]) * 500_000e6 / denominator * 1e12, "exact share");
+            assertEq(_balance(who[i]), uint256(bids[i]) * over / total, "exact refund");
+            left -= got;
+        }
+        assertLt(left, 4e12, "only rounding dust is left");
+        assertEq(IERC20(sale.token()).balanceOf(address(sale)), 0, "the sale keeps no public tokens");
+        assertEq(_balance(creator), total > CAP ? CAP : total);
+    }
+
     // ── 8. live-chain HCU budget (BSC testnet HCULimit: 20,000,000 per tx, 5,000,000 depth) ─────────
 
     uint256 constant LIVE_MAX_HCU_PER_TX = 20_000_000;
@@ -638,8 +756,8 @@ contract SealedSaleTest is TestFhevm {
 
         resetHCU();
         vm.prank(alice.addr);
-        sale.requestClaim();
-        _assertHCU("requestClaim (oversubscribed: alloc + refund)");
+        sale.claim();
+        _assertHCU("claim (oversubscribed: tokens + refund)");
     }
 
     // external wrappers so vm.expectRevert can catch library reverts
@@ -649,6 +767,18 @@ contract SealedSaleTest is TestFhevm {
 
     function decryptAs(euint64 h, uint256 key) external returns (uint64) {
         return decrypt(h, address(sale), key);
+    }
+
+    function decryptTokensAs(euint64 h, uint256 key) external returns (uint64) {
+        return decrypt(h, address(sale.confidentialToken()), key);
+    }
+
+    function publicDecryptHandle(euint64 h) external returns (uint64) {
+        return decryptPublic(h);
+    }
+
+    function deploySale() external {
+        _deploySale(2);
     }
 
     function deployErc20(address token, uint256 reserve, uint256 value) external {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Address } from "viem";
 import {
-  EXPLORER, floorUsd, fmtQuote, fmtTokens, fmtUsd, fmtUsdc, PLANNED, PORTAL, quoteName, readBuyer, readPortal, readSale, reserveUsd, short, ZERO_HANDLE,
+  EXPLORER, floorUsd, fmtQuote, fmtTokens, fmtUsd, fmtUsdc, LOCAL_RPC, PLANNED, PORTAL, quoteName, readBuyer, readPortal, readSale, reserveUsd, short, ZERO_HANDLE,
   type BuyerState, type PortalState, type SaleState,
 } from "@/lib/chain";
 import { releaseSdk } from "@/lib/fhe";
@@ -43,7 +43,7 @@ export function Console({ sale }: { sale: Address | null }) {
       const [p, s, b] = await Promise.all([
         Promise.resolve(reading).then((r) => readPortal((r ?? PLANNED).quote)),
         reading,
-        sale && address ? readBuyer(sale, address) : undefined,
+        reading && sale && address ? reading.then((r) => readBuyer(sale, r, address)) : undefined,
       ]);
       setPortal(p);
       setState(s);
@@ -95,6 +95,9 @@ export function Console({ sale }: { sale: Address | null }) {
   return (
     <section className="console">
       <h2>Sale and launch</h2>
+      {LOCAL_RPC && (
+        <p className="note">This is a private copy of the testnet on your computer. Nothing here is live, and BscScan can’t show it.</p>
+      )}
       <div className="columns">
         <aside>
           <h3>{sale ? "Live sale settings" : "Settings for the first live sale"}</h3>

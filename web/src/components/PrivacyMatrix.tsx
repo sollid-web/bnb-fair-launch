@@ -6,7 +6,7 @@ const ROWS: { what: string; during: Cell; after: Cell; claim: Cell; how: string 
     what: "Each bid amount",
     during: ["bidder", "Bidder only"],
     after: ["bidder", "Bidder only"],
-    claim: ["public", "Can be worked out"],
+    claim: ["bidder", "Bidder only"],
     how: "Only the bidder’s wallet is allowed to decrypt it. We have no access either.",
   },
   {
@@ -20,15 +20,15 @@ const ROWS: { what: string; during: Cell; after: Cell; claim: Cell; how: string 
     what: "Refund amount",
     during: ["none", "Not set yet"],
     after: ["bidder", "Bidder only"],
-    claim: ["public", "Can be worked out"],
+    claim: ["bidder", "Bidder only"],
     how: "Paid as an encrypted cUSDC transfer.",
   },
   {
     what: "Tokens each bidder gets",
     during: ["none", "Not set yet"],
     after: ["sealed", "Encrypted until claimed"],
-    claim: ["public", "Public, verified"],
-    how: "The launched token is a normal public token, so balances are visible.",
+    claim: ["bidder", "Bidder only"],
+    how: "Paid in a private form of the token. Only what a bidder converts to trade becomes public.",
   },
   {
     what: "Flap launch, token and pool",
@@ -81,7 +81,7 @@ export function PrivacyMatrix() {
         </table>
       </div>
       <p className="note">
-        Three limits. Once a bidder claims, anyone can work out their bid from their public token amount. And someone could add empty
+        Three limits. If a bidder converts all their tokens to public ones, anyone can work out their bid. Someone could add empty
         bids to reach the minimum number of bidders, which can expose a lone real bid as the total. And a limit per
         wallet does not stop one person from using several wallets.
       </p>

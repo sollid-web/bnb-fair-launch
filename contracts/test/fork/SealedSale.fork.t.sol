@@ -6,6 +6,7 @@ import {euint64, externalEuint64} from "encrypted-types/EncryptedTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984.sol";
 import {SealedSale} from "src/SealedSale.sol";
+import {ConfidentialLaunchToken, ConfidentialLaunchTokenFactory} from "src/ConfidentialLaunchToken.sol";
 import {IPortal} from "src/flap/IPortal.sol";
 import {FlapSalt} from "script/FlapSalt.sol";
 
@@ -40,6 +41,7 @@ contract SealedSaleForkTest is TestFhevm {
     uint256 constant SALE_SUPPLY = 200_000 ether;
 
     SealedSale sale;
+    ConfidentialLaunchTokenFactory factory;
     Account creator;
     Account alice;
     Account bob;
@@ -49,6 +51,7 @@ contract SealedSaleForkTest is TestFhevm {
         RESERVE = vm.envOr("RESERVE_WEI", uint256(1.6 ether));
         fhevm.createSelectFork(getFhevmChain("testnet", "bnb_smart_chain_testnet"));
         require(block.chainid == 97, "not BSC testnet");
+        factory = new ConfidentialLaunchTokenFactory();
         creator = makeAccount("fork-creator");
         alice = makeAccount("fork-alice");
         bob = makeAccount("fork-bob");
@@ -72,6 +75,7 @@ contract SealedSaleForkTest is TestFhevm {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: CUSDC,
             portal: PORTAL,
+            tokenFactory: factory,
             cap: CAP,
             minRaise: minRaise,
             minBidders: 2,
@@ -123,13 +127,23 @@ contract SealedSaleForkTest is TestFhevm {
         sale.launchOnFlap();
     }
 
+    /// Claims, and returns the private balance the buyer can read, in 18-decimal token units.
     function _claim(Account memory who) internal returns (uint256) {
-        vm.startPrank(who.addr);
-        sale.requestClaim();
-        vm.stopPrank();
-        (uint64 units, bytes memory proof) = decryptPublicWithSignatures(sale.allocHandle(who.addr));
-        sale.claim(who.addr, abi.encode(units), proof);
-        return IERC20(sale.token()).balanceOf(who.addr);
+        resetHCU(); // on chain each claim is its own transaction with its own FHE budget; a test is one transaction
+        vm.prank(who.addr);
+        sale.claim();
+        ConfidentialLaunchToken c = sale.confidentialToken();
+        return uint256(decrypt(c.confidentialBalanceOf(who.addr), address(c), who.key)) * 1e12;
+    }
+
+    /// Real Flap tokens can charge a tax on transfers. Converting must not lose any.
+    function _convert(Account memory who, uint64 units) internal {
+        ConfidentialLaunchToken c = sale.confidentialToken();
+        (externalEuint64 enc, bytes memory inputProof) = encryptUint64(units, address(c), who.addr);
+        vm.prank(who.addr);
+        bytes32 id = c.unwrap(who.addr, who.addr, enc, inputProof);
+        (uint64 clear, bytes memory proof) = decryptPublicWithSignatures(euint64.wrap(id));
+        c.finalizeUnwrap(id, clear, proof);
     }
 
     function test_fork_oversubscribed_bidRevealLaunchClaimRefund() public {
@@ -145,14 +159,19 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(uint16(uint160(token)), 0x7777, "Flap vanity token address");
         assertGt(token.code.length, 0, "token deployed by the live Portal");
         assertTrue(sale.pool() != address(0), "pool created");
-        assertEq(IERC20(token).balanceOf(address(sale)), SALE_SUPPLY, "sale allocation received via Flap callback");
+        address priv = address(sale.confidentialToken());
+        assertEq(IERC20(token).balanceOf(priv), SALE_SUPPLY, "sale allocation is in its private form, untaxed");
         assertEq(_bal(creator), CAP, "creator proceeds, confidential transfer");
 
         assertEq(_claim(alice), 120_000 ether, "alice pro-rata tokens");
         assertEq(_claim(bob), 80_000 ether, "bob pro-rata tokens");
         assertEq(_bal(alice), 120e6, "alice confidential refund");
         assertEq(_bal(bob), 80e6, "bob confidential refund");
-        assertEq(IERC20(token).balanceOf(address(sale)), 0);
+        _convert(alice, 120_000e6);
+        _convert(bob, 30_000e6);
+        assertEq(IERC20(token).balanceOf(alice.addr), 120_000 ether, "all of it, untaxed");
+        assertEq(IERC20(token).balanceOf(bob.addr), 30_000 ether, "part of it");
+        assertEq(IERC20(token).balanceOf(priv), 50_000 ether, "the rest still backs bob's private balance");
     }
 
     /// The Batch 2 shape: 1,000 test USD pool, 100 cUSDC limit, and a whale that tries to bid 1,000.

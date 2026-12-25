@@ -1,4 +1,5 @@
-// SealedSale Gate 2B operator script (BSC testnet, chain 97).
+// SealedSale operator script (BSC testnet, chain 97). With LOCAL_RPC set, the same commands run on the local copy of the
+// testnet that ops/local.mjs starts, with separate throwaway keys and records.
 // Keys live outside the repo in ~/.sealedsale/*.json (chmod 600) and are never printed or logged.
 // Every transaction hash is appended to ops/.state.json and printed with its BscScan link.
 //
@@ -13,8 +14,8 @@
 //   node sealedsale.mjs close                after endTime; marks the encrypted total publicly decryptable
 //   node sealedsale.mjs reveal               relayer proof for the total -> revealTotal
 //   node sealedsale.mjs launch               launchOnFlap (live Flap Portal)
-//   node sealedsale.mjs request-claim <a|b|c> marks the buyer's allocation decryptable (+ encrypted refund)
-//   node sealedsale.mjs claim <a|b|c>        relayer proof for the allocation -> claim
+//   node sealedsale.mjs claim <a|b|c>        tokens in private form + encrypted refund, one transaction
+//   node sealedsale.mjs convert <a|b|c> <n>  turn n private tokens into public ones (that amount becomes public)
 //   node sealedsale.mjs refund <a|b|c>       failed sale: the buyer's whole bid back as an encrypted transfer
 //   node sealedsale.mjs withdraw-reserve     failed sale: the pool deposit back to the deployer
 //   node sealedsale.mjs proof                rewrite docs/LIVE_PROOF.md from the recorded transactions
@@ -24,18 +25,21 @@ import { homedir } from "node:os";
 import { createPublicClient, createWalletClient, http, encodeAbiParameters, encodeDeployData, parseAbi, parseEther, formatEther, decodeAbiParameters, getAddress } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { bscTestnet as viemBsc } from "viem/chains";
-import { ZamaSDK, MemoryStorage } from "@zama-fhe/sdk";
+import { pathToFileURL } from "node:url";
+import { ZamaSDK, MemoryStorage, cleartext } from "@zama-fhe/sdk";
 import { createConfig } from "@zama-fhe/sdk/viem";
 import { node } from "@zama-fhe/sdk/node";
 import { bscTestnet as zamaBsc } from "@zama-fhe/sdk/chains";
 
-const RPC = process.env.BSC_RPC ?? "https://bsc-testnet-rpc.publicnode.com";
+const LOCAL = !!process.env.LOCAL_RPC;
+if (LOCAL && !/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.LOCAL_RPC)) throw new Error("LOCAL_RPC must be on this computer");
+const RPC = process.env.LOCAL_RPC ?? process.env.BSC_RPC ?? "https://bsc-testnet-rpc.publicnode.com";
 const CONTRACTS = new URL("../contracts/", import.meta.url);
 
 // The SDK's bscTestnet preset points at an RPC this environment cannot reach; override it.
-const fheChain = { ...zamaBsc, network: RPC };
+const fheChain = { ...zamaBsc, network: RPC, ...(LOCAL && { executorAddress: "0x24f6bBCd97E2FE90E43cb9C32B89A9828d8Ece08" }) };
 const chain = { ...viemBsc, rpcUrls: { default: { http: [RPC] } } };
-export const publicClient = createPublicClient({ chain, transport: http(RPC) });
+export const publicClient = createPublicClient({ chain, transport: http(RPC), ...(LOCAL && { pollingInterval: 100 }) });
 
 export function sdkFor(account) {
   const walletClient = createWalletClient({ account, chain, transport: http(RPC) });
@@ -44,7 +48,7 @@ export function sdkFor(account) {
     publicClient,
     walletClient,
     storage: new MemoryStorage(),
-    relayers: { [fheChain.id]: node() },
+    relayers: { [fheChain.id]: LOCAL ? cleartext() : node() },
   }));
 }
 
@@ -55,7 +59,7 @@ function artifact(path) {
 const KMS_ERRORS = { "0x6475522d": "KMSInvalidSigner", "0xcf6c44e9": "InvalidKMSSignatures", "0xa9c7f24c": "KMSSignatureThresholdNotReached", "0x5704836e": "KMSZeroSignature" };
 
 // Runs FHE.checkSignatures(handles, cleartexts, proof) on chain 97 without deploying anything.
-async function kmsCheck(handles, abiEncodedCleartexts, decryptionProof) {
+export async function kmsCheck(handles, abiEncodedCleartexts, decryptionProof) {
   const a = artifact("out/KmsProofCheck.sol/KmsProofCheck.json");
   const data = encodeDeployData({ abi: a.abi, bytecode: a.bytecode.object, args: [handles, abiEncodedCleartexts, decryptionProof] });
   try {
@@ -68,9 +72,9 @@ async function kmsCheck(handles, abiEncodedCleartexts, decryptionProof) {
   }
 }
 
-async function preflight() {
+async function preflight(given) {
   // SealedRate job 2 (0xbd076E72...) bestRate: euint64 marked publicly decryptable on BSC testnet.
-  const handle = process.argv[3] ?? "0xad3b9ef13c215bf33688a4546e3139ad04eb230ee8ff00000000000000610500";
+  const handle = given ?? "0xad3b9ef13c215bf33688a4546e3139ad04eb230ee8ff00000000000000610500";
   const sdk = sdkFor(privateKeyToAccount(generatePrivateKey())); // ephemeral, unfunded, never stored
   console.log("relayer:", fheChain.relayerUrl, " rpc:", RPC, " block:", await publicClient.getBlockNumber());
   console.log("handle:", handle);
@@ -95,45 +99,45 @@ async function preflight() {
 }
 
 // ── Keys and state ──────────────────────────────────────────────────────────
-const KEYDIR = `${homedir()}/.sealedsale`;
-const STATE = new URL(".state.json", import.meta.url);
-const EXPLORER = "https://testnet.bscscan.com";
+const KEYDIR = `${homedir()}/.sealedsale${LOCAL ? "-local" : ""}`;
+export const STATE = new URL(LOCAL ? ".state.local.json" : ".state.json", import.meta.url);
+const EXPLORER = LOCAL ? "local:" : "https://testnet.bscscan.com";
 
-function loadAccount(name) {
+export function loadAccount(name) {
   const f = `${KEYDIR}/${name}.json`;
   if (!existsSync(f)) throw new Error(`missing key file ${f} (run: node sealedsale.mjs buyers)`);
   const j = JSON.parse(readFileSync(f, "utf8"));
   return privateKeyToAccount((Array.isArray(j) ? j[0] : j).private_key);
 }
-const who = (x) => ({ a: "buyer-a", b: "buyer-b", c: "buyer-c", deployer: "deployer" })[x] ?? (() => { throw new Error(`unknown wallet ${x}`); })();
+export const who = (x) => ({ a: "buyer-a", b: "buyer-b", c: "buyer-c", deployer: "deployer" })[x] ?? (() => { throw new Error(`unknown wallet ${x}`); })();
 
 function state() { return existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { txs: [] }; }
 function saveState(s) { writeFileSync(STATE, JSON.stringify(s, null, 2) + "\n"); }
 
-function saleAddress() {
+export function saleAddress() {
   const s = state();
   if (s.sale) return s.sale;
-  const f = new URL("broadcast/Deploy.s.sol/97/run-latest.json", CONTRACTS);
-  if (!existsSync(f)) throw new Error("no deployment found (contracts/broadcast/Deploy.s.sol/97/run-latest.json)");
+  const f = new URL(`${LOCAL ? "cache/local-broadcast" : "broadcast"}/Deploy.s.sol/97/run-latest.json`, CONTRACTS);
+  if (!existsSync(f)) throw new Error("no deployment found (contracts/broadcast/Deploy.s.sol)");
   const run = JSON.parse(readFileSync(f, "utf8"));
   const tx = run.transactions.find((t) => t.contractName === "SealedSale" && t.transactionType === "CREATE");
   s.sale = getAddress(tx.contractAddress);
   s.deployTx = tx.hash;
-  // The deploy script also mints and approves the pool deposit.
-  s.txs.push(...run.transactions.filter((t) => t !== tx).map((t) => ({ step: `pool deposit: ${t.function.split("(")[0]} Flap test USD`, hash: t.hash, status: "success" })));
+  // The deploy script also deploys the token factory (first time only), and mints and approves the pool deposit.
+  s.txs.push(...run.transactions.filter((t) => t !== tx).map((t) => ({ step: t.function ? `pool deposit: ${t.function.split("(")[0]} Flap test USD` : `deploy ${t.contractName}`, hash: t.hash, status: "success" })));
   saveState(s);
   return s.sale;
 }
 
-const SALE_ABI = artifact("out/SealedSale.sol/SealedSale.json").abi;
-const CUSDC = "0xbD875FBC6048461f703691793049Da082CeF9e78";
-const USDC = "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC";
+export const SALE_ABI = artifact("out/SealedSale.sol/SealedSale.json").abi;
+export const CUSDC = "0xbD875FBC6048461f703691793049Da082CeF9e78";
+export const USDC = "0xF468c93b4F9c5Fc72698d0674B7C5c61ceD124DC";
 const ERC20_ABI = parseAbi([
   "function mint(address to, uint256 amount)",
   "function balanceOf(address) view returns (uint256)",
 ]);
 
-async function send(step, account, req) {
+export async function send(step, account, req) {
   const wallet = createWalletClient({ account, chain, transport: http(RPC) });
   const { request } = await publicClient.simulateContract({ account, ...req });
   const hash = await wallet.writeContract(request);
@@ -146,15 +150,15 @@ async function record(step, account, hash) {
   s.txs.push({ step, from: account.address, hash, block: Number(rc.blockNumber), gasUsed: Number(rc.gasUsed), status: rc.status });
   saveState(s);
   console.log(`${rc.status === "success" ? "ok " : "REVERTED"} ${step}  ${EXPLORER}/tx/${hash}  gas ${rc.gasUsed}`);
-  if (rc.status !== "success") process.exit(1);
+  if (rc.status !== "success") throw new Error(`${step} reverted on-chain`);
   return rc;
 }
 
-const read = (functionName, args = []) => publicClient.readContract({ address: saleAddress(), abi: SALE_ABI, functionName, args });
+export const read = (functionName, args = []) => publicClient.readContract({ address: saleAddress(), abi: SALE_ABI, functionName, args });
 const STAGES = ["Open", "Closed", "Revealed", "Launched", "Failed"];
 
 // Relayer public decryption of one handle, checked locally against the KMS before any gas is spent.
-async function provenValue(handle) {
+export async function provenValue(handle) {
   const sdk = sdkFor(privateKeyToAccount(generatePrivateKey()));
   const r = await sdk.decryption.decryptPublicValues([handle]);
   const chk = await kmsCheck([handle], r.abiEncodedClearValues, r.decryptionProof);
@@ -191,8 +195,8 @@ async function balances() {
   }
 }
 
-async function fundBuyers() {
-  const amount = parseEther(process.argv[3] ?? "0.005");
+async function fundBuyers(tbnb = "0.005") {
+  const amount = parseEther(tbnb);
   const dep = loadAccount("deployer");
   const wallet = createWalletClient({ account: dep, chain, transport: http(RPC) });
   for (const n of ["buyer-a", "buyer-b", "buyer-c"]) {
@@ -205,9 +209,9 @@ async function fundBuyers() {
   }
 }
 
-async function bid() {
-  const name = who(process.argv[3]);
-  const amount = BigInt(Math.round(Number(process.argv[4]) * 1e6)); // 6 decimals
+async function bid(x, usdc) {
+  const name = who(x);
+  const amount = BigInt(Math.round(Number(usdc) * 1e6)); // 6 decimals
   if (!(amount > 0n)) throw new Error("usage: bid <a|b|c> <usdc amount>");
   const acct = loadAccount(name);
   const sale = saleAddress();
@@ -243,27 +247,36 @@ async function reveal() {
 
 async function launch() {
   await send("launchOnFlap", loadAccount("deployer"), { address: saleAddress(), abi: SALE_ABI, functionName: "launchOnFlap" });
-  console.log("token:", await read("token"), " pool:", await read("pool"));
+  console.log("token:", await read("token"), " private form:", await read("confidentialToken"), " pool:", await read("pool"));
 }
 
-async function requestClaim() {
-  const name = who(process.argv[3]);
-  await send(`${name} requestClaim`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "requestClaim" });
-  console.log(`${name} alloc handle:`, await read("allocHandle", [loadAccount(name).address]));
+/** A buyer's private token balance (6 decimals), decrypted with that buyer's own key. */
+export async function privateTokens(name) {
+  const acct = loadAccount(who(name));
+  return sdkFor(acct).createWrappedToken(await read("confidentialToken")).balanceOf(acct.address);
 }
 
-async function claim() {
-  const name = who(process.argv[3]);
-  const buyer = loadAccount(name).address;
-  const p = await provenValue(await read("allocHandle", [buyer]));
-  console.log(`${name} allocation units:`, p.value, "(KMS proof verified off-chain)");
-  await send(`${name} claim`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "claim", args: [buyer, p.abi, p.proof] });
-  const token = await read("token");
-  console.log(`${name} token balance:`, formatEther(await publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: "balanceOf", args: [buyer] })));
+async function claim(x) {
+  const name = who(x);
+  await send(`${name} claim (encrypted)`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "claim" });
+  console.log(`${name} private tokens:`, Number(await privateTokens(x)) / 1e6, "(decrypted with the buyer's own key)");
 }
 
-async function refund() {
-  const name = who(process.argv[3]);
+async function convert(x, tokens) {
+  const name = who(x);
+  const amount = BigInt(Math.round(Number(tokens) * 1e6));
+  if (!(amount > 0n)) throw new Error("usage: convert <a|b|c> <tokens>");
+  const acct = loadAccount(name);
+  const wrapped = sdkFor(acct).createWrappedToken(await read("confidentialToken"));
+  let request;
+  const done = await wrapped.unshield(amount, { onUnwrapSubmitted: (hash) => { request = hash; } })
+    .finally(() => request && record(`${name} convert: request`, acct, request));
+  await record(`${name} convert: finish`, acct, done.txHash);
+  console.log(`${name} public token balance:`, formatEther(await publicClient.readContract({ address: await read("token"), abi: ERC20_ABI, functionName: "balanceOf", args: [acct.address] })));
+}
+
+async function refund(x) {
+  const name = who(x);
   await send(`${name} refund (encrypted)`, loadAccount(name), { address: saleAddress(), abi: SALE_ABI, functionName: "refund" });
 }
 
@@ -274,7 +287,7 @@ async function withdrawReserve() {
 async function status() {
   const sale = saleAddress();
   const out = { sale, stage: STAGES[await read("stage")], bidders: await read("bidderCount"), endTime: new Date(Number(await read("endTime")) * 1000).toISOString() };
-  for (const f of ["maxBidPerWallet", "totalDemand", "token", "pool", "quoteToken", "liquidityReserve"]) out[f] = String(await read(f));
+  for (const f of ["maxBidPerWallet", "totalDemand", "token", "confidentialToken", "pool", "quoteToken", "liquidityReserve"]) out[f] = String(await read(f));
   out.totalDemandHandle = await read("totalDemandHandle");
   console.log(out);
 }
@@ -286,7 +299,7 @@ async function proof() {
   const find = (step) => s.txs.findLast((t) => t.step === step && t.status === "success")?.hash ?? null;
   const steps = {
     deploy: s.deployTx, bidA: find("buyer-a bid (encrypted)"), bidB: find("buyer-b bid (encrypted)"), close: find("close"),
-    reveal: find("revealTotal"), launch: find("launchOnFlap"), requestClaim: find("buyer-a requestClaim"), claim: find("buyer-a claim"),
+    reveal: find("revealTotal"), launch: find("launchOnFlap"), claim: find("buyer-a claim (encrypted)"), convert: find("buyer-a convert: finish"),
   };
   const rows = [];
   for (const [step, hash] of [["deploy", s.deployTx], ...s.txs.map((t) => [t.step, t.hash])]) {
@@ -297,10 +310,11 @@ async function proof() {
   const launched = STAGES[await read("stage")] === "Launched";
   const token = launched ? await read("token") : null;
   const pool = launched ? await read("pool") : null;
+  const confidentialToken = launched ? await read("confidentialToken") : null;
   const done = Object.values(steps).every(Boolean);
-  const contracts = [["SealedSale", sale], ["Launched token", token], ["Flap pool", pool], ["cUSDCMock", CUSDC], ["Flap Portal v1.3.0", "0x000042108465206185A077Edc3F3fd2b49060000"]]
+  const contracts = [["SealedSale", sale], ["Launched token", token], ["Its private form (ERC-7984)", confidentialToken], ["Flap pool", pool], ["cUSDCMock", CUSDC], ["Flap Portal v1.3.0", "0x000042108465206185A077Edc3F3fd2b49060000"]]
     .filter(([, a]) => a).map(([n, a]) => `| ${n} | [${a}](${EXPLORER}/address/${a}) |`);
-  writeFileSync(process.env.LIVE_PROOF_FILE ?? new URL("../docs/LIVE_PROOF.md", import.meta.url), `# Live proof on BSC testnet (chain 97)
+  writeFileSync(process.env.LIVE_PROOF_FILE ?? new URL(LOCAL ? ".local-proof.md" : "../docs/LIVE_PROOF.md", import.meta.url), `# ${LOCAL ? "Local rehearsal, NOT live proof" : "Live proof on BSC testnet"} (chain 97)
 
 **Status: ${done ? "complete" : "in progress"}.** Generated by \`node ops/sealedsale.mjs proof\`, which re-checks every receipt on chain 97.
 
@@ -315,17 +329,21 @@ ${rows.join("\n")}
 The web app reads this block at build time:
 
 \`\`\`json
-${JSON.stringify({ chainId: 97, sale, token, pool, steps }, null, 2)}
+${JSON.stringify({ chainId: 97, sale, token, confidentialToken, pool, steps }, null, 2)}
 \`\`\`
 `);
   console.log("wrote the live proof file, complete:", done);
 }
 
-const cmds = {
+export const cmds = {
   proof,
   preflight, "encrypt-check": encryptCheck, buyers, balances, "fund-buyers": fundBuyers,
-  bid, close, reveal, launch, "request-claim": requestClaim, claim, refund, "withdraw-reserve": withdrawReserve, status,
-};const cmd = process.argv[2];
-if (!cmds[cmd]) { console.error(`usage: node sealedsale.mjs <${Object.keys(cmds).join("|")}>`); process.exit(2); }
-// The SDK keeps worker threads alive after a call, so exit explicitly once the command is done.
-try { await cmds[cmd](); process.exit(0); } catch (e) { console.error("ERROR:", e.shortMessage ?? e.message); process.exit(1); }
+  bid, close, reveal, launch, claim, convert, refund, "withdraw-reserve": withdrawReserve, status,
+};
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [cmd, ...args] = process.argv.slice(2);
+  if (!cmds[cmd]) { console.error(`usage: node sealedsale.mjs <${Object.keys(cmds).join("|")}>`); process.exit(2); }
+  // The SDK keeps worker threads alive after a call, so exit explicitly once the command is done.
+  try { await cmds[cmd](...args); process.exit(0); } catch (e) { console.error("ERROR:", e.shortMessage ?? e.message); process.exit(1); }
+}

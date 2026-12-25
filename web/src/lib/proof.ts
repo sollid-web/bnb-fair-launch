@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 
-export const STEP_KEYS = ["deploy", "bidA", "bidB", "close", "reveal", "launch", "requestClaim", "claim"] as const;
+export const STEP_KEYS = ["deploy", "bidA", "bidB", "close", "reveal", "launch", "claim", "convert"] as const;
 export type StepKey = (typeof STEP_KEYS)[number];
 export type Proof = {
   sale: Address | null;

@@ -40,11 +40,11 @@ contract ReentrantLaunchToken is ERC20 {
 contract MockPortal {
     uint256 public constant SALT_LOCK_FEE = 0.005 ether;
     mapping(bytes32 => address) public lockerOf;
-    bool public useReentrantToken;
+    bytes public reentry; // when set, the launched token calls the sale back with this during its transfers
     address public lastToken;
 
-    function setUseReentrantToken(bool v) external {
-        useReentrantToken = v;
+    function setReentry(bytes calldata payload) external {
+        reentry = payload;
     }
 
     function lockSalt(bytes32 salt, uint8) external payable {
@@ -64,11 +64,12 @@ contract MockPortal {
             require(ERC20(p.quoteToken).transferFrom(msg.sender, address(this), p.poolQuote), "quote");
         }
         require(p.poolToken + d.amount == p.totalSupply, "supply");
-        token = useReentrantToken
+        token = reentry.length != 0
             ? address(new ReentrantLaunchToken(p.totalSupply))
             : address(new MockLaunchToken(p.name, p.symbol, p.totalSupply));
         ERC20(token).approve(d.strategy, d.amount);
         IStrategy(d.strategy).initializeDistribution(token, d.amount, d.configData, p.salt);
+        if (reentry.length != 0) ReentrantLaunchToken(token).arm(d.strategy, reentry);
         require(ERC20(token).allowance(address(this), d.strategy) == 0, "allowance unused");
         lastToken = token;
         pool = address(0xB0B0);

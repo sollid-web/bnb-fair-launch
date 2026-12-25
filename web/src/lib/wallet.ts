@@ -1,5 +1,6 @@
-import { BaseError, ContractFunctionRevertedError, createWalletClient, custom, UserRejectedRequestError, type Address, type EIP1193Provider, type WalletClient } from "viem";
-import { chain, publicClient } from "./chain";
+import { BaseError, ContractFunctionRevertedError, createWalletClient, custom, http, UserRejectedRequestError, type Address, type EIP1193Provider, type Hex, type WalletClient } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { chain, LOCAL_RPC, publicClient } from "./chain";
 
 export type Wallet = { client: WalletClient; address: Address };
 
@@ -12,6 +13,11 @@ declare global {
 export class PlainError extends Error {}
 
 export async function connectWallet(): Promise<Wallet> {
+  if (LOCAL_RPC) {
+    // A throwaway key made by ops/local.mjs, so trying the site on a local chain needs no wallet app.
+    const account = privateKeyToAccount(process.env.NEXT_PUBLIC_LOCAL_KEY as Hex);
+    return { client: createWalletClient({ account, chain, transport: http(LOCAL_RPC) }), address: account.address };
+  }
   if (!window.ethereum) throw new PlainError("No browser wallet found. Install MetaMask or another BSC wallet, then reload this page.");
   const client = createWalletClient({ chain, transport: custom(window.ethereum) });
   const [address] = await client.requestAddresses();
@@ -31,7 +37,7 @@ type Call = Parameters<typeof publicClient.simulateContract>[0];
 /** Simulate first, so a call that would revert costs no gas, then send and wait for the receipt. */
 export async function send(wallet: Wallet, call: Omit<Call, "account" | "chain">) {
   const { request } = await publicClient.simulateContract({ ...call, account: wallet.address } as Call);
-  const hash = await wallet.client.writeContract({ ...request, account: wallet.address, chain } as Parameters<WalletClient["writeContract"]>[0]);
+  const hash = await wallet.client.writeContract({ ...request, account: wallet.client.account, chain } as Parameters<WalletClient["writeContract"]>[0]);
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new PlainError(`The transaction was included but failed on-chain: ${hash}`);
   return hash;
@@ -42,7 +48,6 @@ const REVERTS: Record<string, string> = {
   SaleNotEnded: "Bidding is still open. The total can be revealed after the end time.",
   WrongStage: "The sale has already moved to another step. The page will refresh shortly.",
   NoBid: "This wallet has no bid in this sale.",
-  AlreadyRequested: "This wallet has already requested its claim.",
   AlreadyClaimed: "This wallet has already claimed its tokens.",
   AlreadyRefunded: "This wallet has already been refunded.",
   KMSInvalidSigner: "The decryption proof was not signed by the Zama KMS, so the contract rejected it.",

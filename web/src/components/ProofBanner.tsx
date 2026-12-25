@@ -9,7 +9,7 @@ const GROUPS: { name: string; txs: { key: StepKey; label: string }[] }[] = [
   { name: "Bid", txs: [{ key: "bidA", label: "First encrypted bid" }, { key: "bidB", label: "Second encrypted bid" }] },
   { name: "Reveal", txs: [{ key: "close", label: "Close bidding" }, { key: "reveal", label: "Submit KMS proof of the total" }] },
   { name: "Launch", txs: [{ key: "launch", label: "Launch through Flap Portal" }] },
-  { name: "Claim", txs: [{ key: "requestClaim", label: "Encrypted refund, request claim" }, { key: "claim", label: "Submit proof, receive tokens" }] },
+  { name: "Claim", txs: [{ key: "claim", label: "Private tokens and refund" }, { key: "convert", label: "Convert some to public tokens" }] },
 ];
 
 function TxLink({ hash, label }: { hash: Hex; label: string }) {

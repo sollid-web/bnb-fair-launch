@@ -7,6 +7,7 @@ import {IERC7984} from "@openzeppelin/confidential-contracts/interfaces/IERC7984
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ConfidentialLaunchToken, ConfidentialLaunchTokenFactory} from "./ConfidentialLaunchToken.sol";
 import {IPortal, IPortalTypes} from "./flap/IPortal.sol";
 import {Distribution, DistributionTarget} from "./flap/Distribution.sol";
 import {IStrategy} from "./flap/IStrategy.sol";
@@ -21,8 +22,11 @@ import {IStrategy} from "./flap/IStrategy.sol";
 ///
 ///         What becomes public: the TOTAL demand, once, after the deadline. It is decrypted by Zama's threshold
 ///         KMS (public decryption) and accepted only with a valid KMS proof checked by `FHE.checkSignatures`
-///         against the handle this contract stored. A buyer's token allocation becomes public when that buyer
-///         claims, because the launched token is a public ERC-20.
+///         against the handle this contract stored.
+///
+///         Claims are private too: buyers receive an ERC-7984 form of the launched token, so their allocation stays
+///         encrypted. When a buyer converts some of it into the public ERC-20 to trade, that amount becomes public.
+///         Converting a whole allocation at once therefore lets anyone work out the bid.
 ///
 ///         Pricing: one public price = `cap / saleSupply`. If total demand > cap, every buyer is filled pro-rata
 ///         and the unfilled part is refunded as an encrypted transfer that is never decrypted on-chain.
@@ -32,8 +36,8 @@ import {IStrategy} from "./flap/IStrategy.sol";
 ///         transfer; they are never converted into pool liquidity. The cUSDCMock price and the pool's opening
 ///         price are therefore independent numbers, both public.
 ///
-///         Every step that needs a decrypted value is two transactions, because Zama decryption is asynchronous:
-///         mark a handle publicly decryptable (tx 1), fetch value + KMS proof off-chain, submit it (tx 2).
+///         Revealing the total takes two transactions, because Zama decryption is asynchronous: mark the handle
+///         publicly decryptable (tx 1), fetch value + KMS proof off-chain, submit it (tx 2).
 contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     using SafeERC20 for IERC20;
 
@@ -41,7 +45,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         Open, // accepting encrypted bids until `endTime`
         Closed, // total demand marked publicly decryptable, waiting for the KMS proof
         Revealed, // total demand verified on-chain and >= minRaise; ready to launch
-        Launched, // token live on Flap; buyers request and finish claims
+        Launched, // token live on Flap; buyers claim
         Failed // below minBidders / minRaise / reveal timed out: full encrypted refunds
     }
 
@@ -55,6 +59,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
 
     IERC7984 public immutable paymentToken;
     IPortal public immutable portal;
+    ConfidentialLaunchTokenFactory public immutable tokenFactory;
     address public immutable creator;
     /// @notice Hard cap in payment-token base units. Price = cap / saleSupply.
     uint64 public immutable cap;
@@ -86,14 +91,14 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     uint64 public totalDemand;
 
     address public token;
+    /// @notice Private form of `token`. Buyers are paid in this.
+    ConfidentialLaunchToken public confidentialToken;
     address public pool;
     bool internal launching;
     bool public reserveWithdrawn;
 
     euint64 internal _totalDemand;
     mapping(address buyer => euint64) internal _bids;
-    mapping(address buyer => euint64) internal _allocUnits;
-    mapping(address buyer => bool) public claimRequested;
     mapping(address buyer => bool) public claimed;
     mapping(address buyer => bool) public refunded;
 
@@ -101,9 +106,15 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     event TotalMarkedForReveal(bytes32 totalHandle);
     event TotalRevealed(uint64 totalDemand, Stage stage);
     event SaleFailed(Stage fromStage);
-    event LaunchedOnFlap(address indexed token, address indexed pool, uint256 poolQuote, uint256 soldTokens, uint256 burned);
-    event ClaimRequested(address indexed buyer, bytes32 allocHandle, bool refundSent);
-    event Claimed(address indexed buyer, uint256 tokens);
+    event LaunchedOnFlap(
+        address indexed token,
+        address indexed pool,
+        address confidentialToken,
+        uint256 poolQuote,
+        uint256 soldTokens,
+        uint256 burned
+    );
+    event Claimed(address indexed buyer, bytes32 tokensHandle, bool refundSent);
     event Refunded(address indexed buyer);
     event ReserveWithdrawn(uint256 amount);
 
@@ -112,8 +123,6 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     error SaleEnded();
     error SaleNotEnded();
     error NoBid();
-    error AlreadyRequested();
-    error ClaimNotRequested();
     error AlreadyClaimed();
     error AlreadyRefunded();
     error NotCreator();
@@ -125,6 +134,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     struct Params {
         IERC7984 paymentToken;
         IPortal portal;
+        ConfidentialLaunchTokenFactory tokenFactory;
         uint64 cap;
         uint64 minRaise;
         uint32 minBidders;
@@ -147,8 +157,8 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     ///      because the Portal only lets the locker launch with it.
     constructor(Params memory p) payable {
         if (
-            address(p.paymentToken) == address(0) || address(p.portal) == address(0) || p.cap == 0
-                || p.minRaise == 0 || p.minRaise > p.cap || p.minBidders == 0 || p.duration == 0 || p.saleSupply == 0
+            address(p.paymentToken) == address(0) || address(p.portal) == address(0)
+                || address(p.tokenFactory) == address(0) || p.cap == 0 || p.minRaise == 0 || p.minRaise > p.cap || p.minBidders == 0 || p.duration == 0 || p.saleSupply == 0
                 || p.poolSupply == 0 || p.saleSupply % ALLOC_SCALE != 0 || p.saleSupply / ALLOC_SCALE > type(uint64).max
                 || p.salt == bytes32(0)
         ) revert InvalidConfig();
@@ -161,6 +171,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
 
         paymentToken = p.paymentToken;
         portal = p.portal;
+        tokenFactory = p.tokenFactory;
         creator = msg.sender;
         cap = p.cap;
         minRaise = p.minRaise;
@@ -280,7 +291,8 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
 
     /// @notice Launch the token through the live Flap Portal (`launchTaxTokenV2`), seeding the pool with the
     ///         creator's `liquidityReserve` and `poolSupply` tokens. `saleSupply` comes back to this contract
-    ///         through Flap's distribution callback. Unsold sale tokens are burned. The creator is paid
+    ///         through Flap's distribution callback. Unsold sale tokens are burned and the sold ones are
+    ///         converted to their private form, ready to claim. The creator is paid
     ///         `min(totalDemand, cap)` as a confidential transfer (that number is already public via the reveal).
     /// @dev This contract launches as an ordinary Portal caller: no Flap factory enablement is needed. Permissionless.
     function launchOnFlap() external nonReentrant {
@@ -288,7 +300,8 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         stage = Stage.Launched;
 
         uint64 filled = totalDemand < cap ? totalDemand : cap;
-        uint256 sold = (uint256(filled) * saleSupply) / cap;
+        // Whole allocation units, so the private form backs every claim exactly.
+        uint256 sold = (uint256(filled) * (saleSupply / ALLOC_SCALE)) / cap * ALLOC_SCALE;
 
         IPortalTypes.CreateTaxTokenParams memory p = _launchParams();
         Distribution memory dist = Distribution({
@@ -311,11 +324,17 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         uint256 burned = saleSupply - sold;
         if (burned != 0) IERC20(token_).safeTransfer(DEAD, burned);
 
+        ConfidentialLaunchToken cToken =
+            tokenFactory.create(IERC20(token_), string.concat("Confidential ", name), string.concat("c", symbol));
+        confidentialToken = cToken;
+        IERC20(token_).forceApprove(address(cToken), sold);
+        cToken.wrap(address(this), sold);
+
         euint64 proceeds = FHE.asEuint64(filled);
         FHE.allowTransient(proceeds, address(paymentToken));
         paymentToken.confidentialTransfer(creator, proceeds);
 
-        emit LaunchedOnFlap(token_, pool_, liquidityReserve, sold, burned);
+        emit LaunchedOnFlap(token_, pool_, address(cToken), liquidityReserve, sold, burned);
     }
 
     /// @inheritdoc IStrategy
@@ -328,26 +347,25 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 4. Claim tokens and receive the confidential refund
+    // 4. Claim tokens and refund, both encrypted
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// @notice Step 1 of 2. Sends the buyer's unfilled cUSDCMock back as an ENCRYPTED transfer (amount never
-    ///         decrypted on-chain) and marks the buyer's token allocation publicly decryptable.
+    /// @notice One transaction: sends the buyer their tokens in private form, and their unfilled cUSDCMock. Neither
+    ///         amount is decrypted on-chain, so claiming reveals nothing about the bid.
     /// @dev allocation = bid * saleSupply / max(totalDemand, cap); refund = bid * (totalDemand - cap) / totalDemand
-    ///      when oversubscribed, else zero. Both use FHE.mulDiv with public divisors. Refunds round DOWN, so the
-    ///      contract always holds enough for the creator payout plus every refund.
-    function requestClaim() external nonReentrant {
+    ///      when oversubscribed, else zero. Both use FHE.mulDiv with public divisors and round DOWN, so the contract
+    ///      always holds enough. That matters: an ERC-7984 transfer that is short moves an encrypted zero, silently.
+    function claim() external nonReentrant {
         if (stage != Stage.Launched) revert WrongStage(Stage.Launched, stage);
         euint64 bidAmount = _bids[msg.sender];
         if (!FHE.isInitialized(bidAmount)) revert NoBid();
-        if (claimRequested[msg.sender]) revert AlreadyRequested();
-        claimRequested[msg.sender] = true;
+        if (claimed[msg.sender]) revert AlreadyClaimed();
+        claimed[msg.sender] = true;
 
         uint64 denominator = totalDemand > cap ? totalDemand : cap;
-        euint64 allocUnits = FHE.mulDiv(bidAmount, uint64(saleSupply / ALLOC_SCALE), denominator);
-        FHE.allowThis(allocUnits);
-        allocUnits = FHE.makePubliclyDecryptable(allocUnits);
-        _allocUnits[msg.sender] = allocUnits;
+        euint64 tokens = FHE.mulDiv(bidAmount, uint64(saleSupply / ALLOC_SCALE), denominator);
+        FHE.allowTransient(tokens, address(confidentialToken));
+        euint64 sent = confidentialToken.confidentialTransfer(msg.sender, tokens);
 
         bool refundSent;
         if (totalDemand > cap) {
@@ -356,26 +374,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
             paymentToken.confidentialTransfer(msg.sender, refundAmount);
             refundSent = true;
         }
-        emit ClaimRequested(msg.sender, FHE.toBytes32(allocUnits), refundSent);
-    }
-
-    /// @notice Step 2 of 2. Submit the KMS-decrypted allocation and proof; tokens go to `buyer`. Permissionless.
-    function claim(address buyer, bytes calldata abiEncodedAllocUnits, bytes calldata decryptionProof)
-        external
-        nonReentrant
-    {
-        if (stage != Stage.Launched) revert WrongStage(Stage.Launched, stage);
-        if (!claimRequested[buyer]) revert ClaimNotRequested();
-        if (claimed[buyer]) revert AlreadyClaimed();
-
-        bytes32[] memory handles = new bytes32[](1);
-        handles[0] = FHE.toBytes32(_allocUnits[buyer]);
-        FHE.checkSignatures(handles, abiEncodedAllocUnits, decryptionProof);
-        claimed[buyer] = true;
-
-        uint256 amount = uint256(abi.decode(abiEncodedAllocUnits, (uint64))) * ALLOC_SCALE;
-        if (amount != 0) IERC20(token).safeTransfer(buyer, amount);
-        emit Claimed(buyer, amount);
+        emit Claimed(msg.sender, FHE.toBytes32(sent), refundSent);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -420,10 +419,6 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
 
     function totalDemandHandle() external view returns (euint64) {
         return _totalDemand;
-    }
-
-    function allocHandle(address buyer) external view returns (euint64) {
-        return _allocUnits[buyer];
     }
 
     // ─────────────────────────────────────────────────────────────────────────

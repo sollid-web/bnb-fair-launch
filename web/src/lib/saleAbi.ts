@@ -19,6 +19,11 @@ export const saleAbi = [
             "internalType": "contract IPortal"
           },
           {
+            "name": "tokenFactory",
+            "type": "address",
+            "internalType": "contract ConfidentialLaunchTokenFactory"
+          },
+          {
             "name": "cap",
             "type": "uint64",
             "internalType": "uint64"
@@ -116,25 +121,6 @@ export const saleAbi = [
   },
   {
     "type": "function",
-    "name": "allocHandle",
-    "inputs": [
-      {
-        "name": "buyer",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "euint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "bid",
     "inputs": [
       {
@@ -199,44 +185,9 @@ export const saleAbi = [
   {
     "type": "function",
     "name": "claim",
-    "inputs": [
-      {
-        "name": "buyer",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "abiEncodedAllocUnits",
-        "type": "bytes",
-        "internalType": "bytes"
-      },
-      {
-        "name": "decryptionProof",
-        "type": "bytes",
-        "internalType": "bytes"
-      }
-    ],
+    "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "claimRequested",
-    "inputs": [
-      {
-        "name": "buyer",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bool",
-        "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -286,6 +237,19 @@ export const saleAbi = [
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "confidentialToken",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ConfidentialLaunchToken"
       }
     ],
     "stateMutability": "view"
@@ -542,13 +506,6 @@ export const saleAbi = [
   },
   {
     "type": "function",
-    "name": "requestClaim",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "reserveWithdrawn",
     "inputs": [],
     "outputs": [
@@ -632,6 +589,19 @@ export const saleAbi = [
   },
   {
     "type": "function",
+    "name": "tokenFactory",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ConfidentialLaunchTokenFactory"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "totalDemand",
     "inputs": [],
     "outputs": [
@@ -684,31 +654,6 @@ export const saleAbi = [
   },
   {
     "type": "event",
-    "name": "ClaimRequested",
-    "inputs": [
-      {
-        "name": "buyer",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "allocHandle",
-        "type": "bytes32",
-        "indexed": false,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "refundSent",
-        "type": "bool",
-        "indexed": false,
-        "internalType": "bool"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "Claimed",
     "inputs": [
       {
@@ -718,10 +663,16 @@ export const saleAbi = [
         "internalType": "address"
       },
       {
-        "name": "tokens",
-        "type": "uint256",
+        "name": "tokensHandle",
+        "type": "bytes32",
         "indexed": false,
-        "internalType": "uint256"
+        "internalType": "bytes32"
+      },
+      {
+        "name": "refundSent",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -759,6 +710,12 @@ export const saleAbi = [
         "name": "pool",
         "type": "address",
         "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "confidentialToken",
+        "type": "address",
+        "indexed": false,
         "internalType": "address"
       },
       {
@@ -880,16 +837,6 @@ export const saleAbi = [
   {
     "type": "error",
     "name": "AlreadyRefunded",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "AlreadyRequested",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ClaimNotRequested",
     "inputs": []
   },
   {

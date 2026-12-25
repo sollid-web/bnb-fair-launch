@@ -2,7 +2,9 @@ import { BaseError, ContractFunctionRevertedError, createPublicClient, formatEth
 import { bscTestnet } from "viem/chains";
 import { saleAbi } from "./saleAbi";
 
-export const RPC = "https://bsc-testnet-rpc.publicnode.com";
+/** Set only by ops/local.mjs, which runs this site against a copy of the testnet on the same computer. */
+export const LOCAL_RPC = process.env.NODE_ENV === "development" ? process.env.NEXT_PUBLIC_LOCAL_RPC : undefined;
+export const RPC = LOCAL_RPC ?? "https://bsc-testnet-rpc.publicnode.com";
 export const EXPLORER = "https://testnet.bscscan.com";
 export const PORTAL: Address = "0x000042108465206185A077Edc3F3fd2b49060000";
 export const CUSDC: Address = "0xbD875FBC6048461f703691793049Da082CeF9e78";
@@ -19,6 +21,10 @@ const portalAbi = parseAbi([
   "function featureFlags() view returns (uint256)",
 ]);
 export const usdcAbi = parseAbi(["function mint(address to, uint256 amount)"]);
+const balanceAbi = parseAbi([
+  "function balanceOf(address) view returns (uint256)",
+  "function confidentialBalanceOf(address) view returns (bytes32)",
+]);
 
 export const STAGES = ["Open", "Closed", "Revealed", "Launched", "Failed"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -54,6 +60,8 @@ export type SaleState = SaleSettings & {
   bidders: number;
   totalDemand: bigint;
   token: Address;
+  /** Private form of the token, which claims are paid in. */
+  confidentialToken: Address;
   pool: Address;
 };
 
@@ -69,7 +77,7 @@ export async function readPortal(quote: Address): Promise<PortalState> {
   return { block, enabled, priceUsd, creationPaused: (flags & 1n) === 1n };
 }
 
-/** Settings added after Batch 1. That sale had no wallet limit and a native tBNB pool. */
+/** Settings added after earlier sales: Batch 1 had no wallet limit and a native tBNB pool, Batch 2 no private claims. */
 const orBefore = <T>(read: Promise<T>, before: T) =>
   read.catch((e) => {
     if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return before;
@@ -78,7 +86,7 @@ const orBefore = <T>(read: Promise<T>, before: T) =>
 
 export async function readSale(address: Address): Promise<SaleState> {
   const c = { address, abi: saleAbi } as const;
-  const [cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage, endTime, bidders, totalDemand, token, pool] = await Promise.all([
+  const [cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage, endTime, bidders, totalDemand, token, confidentialToken, pool] = await Promise.all([
     publicClient.readContract({ ...c, functionName: "cap" }),
     publicClient.readContract({ ...c, functionName: "minRaise" }),
     publicClient.readContract({ ...c, functionName: "minBidders" }),
@@ -92,22 +100,31 @@ export async function readSale(address: Address): Promise<SaleState> {
     publicClient.readContract({ ...c, functionName: "bidderCount" }),
     publicClient.readContract({ ...c, functionName: "totalDemand" }),
     publicClient.readContract({ ...c, functionName: "token" }),
+    orBefore(publicClient.readContract({ ...c, functionName: "confidentialToken" }), zeroAddress),
     publicClient.readContract({ ...c, functionName: "pool" }),
   ]);
-  return { cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage: STAGES[stage], endTime: Number(endTime), bidders, totalDemand, token, pool };
+  return { cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage: STAGES[stage], endTime: Number(endTime), bidders, totalDemand, token, confidentialToken, pool };
 }
 
-export type BuyerState = { bidHandle: Hex; requested: boolean; claimed: boolean; refunded: boolean };
+export type BuyerState = {
+  bidHandle: Hex;
+  claimed: boolean;
+  refunded: boolean;
+  /** Encrypted balance of private tokens. Changes with every claim, transfer and conversion. */
+  tokensHandle: Hex;
+  publicTokens: bigint;
+};
 
-export async function readBuyer(sale: Address, buyer: Address): Promise<BuyerState> {
+export async function readBuyer(sale: Address, { token, confidentialToken }: SaleState, buyer: Address): Promise<BuyerState> {
   const c = { address: sale, abi: saleAbi, args: [buyer] } as const;
-  const [bidHandle, requested, claimed, refunded] = await Promise.all([
+  const [bidHandle, claimed, refunded, tokensHandle, publicTokens] = await Promise.all([
     publicClient.readContract({ ...c, functionName: "bidHandle" }),
-    publicClient.readContract({ ...c, functionName: "claimRequested" }),
     publicClient.readContract({ ...c, functionName: "claimed" }),
     publicClient.readContract({ ...c, functionName: "refunded" }),
+    confidentialToken === zeroAddress ? (ZERO_HANDLE as Hex) : publicClient.readContract({ address: confidentialToken, abi: balanceAbi, functionName: "confidentialBalanceOf", args: [buyer] }),
+    token === zeroAddress ? 0n : publicClient.readContract({ address: token, abi: balanceAbi, functionName: "balanceOf", args: [buyer] }),
   ]);
-  return { bidHandle, requested, claimed, refunded };
+  return { bidHandle, claimed, refunded, tokensHandle, publicTokens };
 }
 
 /**
@@ -126,6 +143,8 @@ export const reserveUsd = (s: SaleSettings, priceUsd: bigint) => (s.reserve * pr
 const num = (n: string, digits = 2) => Number(n).toLocaleString("en-US", { maximumFractionDigits: digits });
 export const fmtUsdc = (v: bigint) => `${num(formatUnits(v, 6))} cUSDC`;
 export const fmtTokens = (v: bigint) => num(formatEther(v), 0);
+/** Private tokens have 6 decimals. */
+export const fmtPrivate = (v: bigint) => num(formatUnits(v, 6), 6);
 export const quoteName = (quote: Address) => (quote === zeroAddress ? "tBNB" : quote === FLAP_USD ? "Flap test USD" : short(quote));
 export const fmtQuote = (v: bigint, quote: Address) => `${num(formatEther(v), 4)} ${quoteName(quote)}`;
 export const fmtUsd = (v: bigint) => Number(formatEther(v)).toLocaleString("en-US", { style: "currency", currency: "USD" });

@@ -1,11 +1,11 @@
 import { createWalletClient, http, type Address, type Hex, type WalletClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { chain, CUSDC, publicClient, RPC } from "./chain";
+import { chain, CUSDC, LOCAL_RPC, publicClient, RPC } from "./chain";
 
 // The SDK is loaded on first use, so the page renders without it. Encryption runs in this browser:
 // the plain amount is never sent to the relayer, to our host or to the chain.
 async function createSdk(walletClient: WalletClient) {
-  const [{ ZamaSDK, MemoryStorage }, { createConfig }, { web }, { bscTestnet }] = await Promise.all([
+  const [{ ZamaSDK, MemoryStorage, indexedDBStorage, cleartext }, { createConfig }, { web }, { bscTestnet }] = await Promise.all([
     import("@zama-fhe/sdk"),
     import("@zama-fhe/sdk/viem"),
     import("@zama-fhe/sdk/web"),
@@ -13,11 +13,14 @@ async function createSdk(walletClient: WalletClient) {
   ]);
   return new ZamaSDK(
     createConfig({
-      chains: [{ ...bscTestnet, network: RPC }],
+      // The executor address is only read by the local stand-in for Zama's network.
+      chains: [{ ...bscTestnet, network: RPC, ...(LOCAL_RPC && { executorAddress: "0x24f6bBCd97E2FE90E43cb9C32B89A9828d8Ece08" as const }) }],
       publicClient,
       walletClient,
-      storage: new MemoryStorage(),
-      relayers: { [bscTestnet.id]: web() },
+      // Kept in this browser, so a conversion that was interrupted halfway can be finished after a reload.
+      storage: indexedDBStorage,
+      permitStorage: new MemoryStorage(),
+      relayers: { [bscTestnet.id]: LOCAL_RPC ? cleartext() : web() },
     }),
   );
 }
@@ -48,8 +51,8 @@ export function releaseSdk(client?: WalletClient) {
   active = undefined;
 }
 
-/** Zama's helper for cUSDCMock: shield (approve, then wrap) and operator approval. */
-export const cusdcFor = async (wallet: WalletClient) => (await sdkFor(wallet)).createWrappedToken(CUSDC);
+/** Zama's helper for a confidential token: shield (approve, then wrap), operator approval and unshield. */
+export const wrappedFor = async (wallet: WalletClient, token: Address = CUSDC) => (await sdkFor(wallet)).createWrappedToken(token);
 
 export type EncryptedBid = { handle: Hex; proof: Hex };
 
@@ -94,9 +97,9 @@ export async function fetchKmsProof(handle: Hex): Promise<{ value: bigint; encod
   }
 }
 
-/** The bidder signs a permit; the relayer then re-encrypts the bid so only this browser can read it. */
-export async function decryptOwnBid(wallet: WalletClient, sale: Address, handle: Hex): Promise<bigint> {
+/** The owner signs a permit; the relayer then re-encrypts the value so only this browser can read it. */
+export async function decryptOwn(wallet: WalletClient, contractAddress: Address, handle: Hex): Promise<bigint> {
   const sdk = await sdkFor(wallet);
-  const values = await sdk.decryption.decryptValues([{ encryptedValue: handle, contractAddress: sale }]);
+  const values = await sdk.decryption.decryptValues([{ encryptedValue: handle, contractAddress }]);
   return BigInt(values[handle] as bigint);
 }
