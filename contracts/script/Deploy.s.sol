@@ -20,6 +20,8 @@ contract Deploy is Script {
         uint256 reserve = vm.envOr("RESERVE_WEI", uint256(1.6 ether));
         uint64 duration = uint64(vm.envOr("DURATION_SECONDS", uint256(15 minutes)));
 
+        uint64 maxBid = uint64(vm.envOr("MAX_BID_PER_WALLET", uint256(100e6))); // 100 cUSDC; 0 = no limit
+
         bytes32 salt = FlapSalt.mine(address(PORTAL), block.timestamp);
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: CUSDC,
@@ -27,6 +29,7 @@ contract Deploy is Script {
             cap: 200e6, // 200 cUSDC hard cap
             minRaise: 100e6, // 100 cUSDC soft cap
             minBidders: 2,
+            maxBidPerWallet: maxBid,
             duration: duration,
             saleSupply: 200_000 ether,
             poolSupply: 800_000 ether,

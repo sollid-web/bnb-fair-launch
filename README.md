@@ -1,6 +1,6 @@
 # SealedSale: sealed-bid token launches on BNB Chain
 
-Bots can't snipe what they can't see. Buyers commit **encrypted** cUSDCMock bids (Zama FHE). After the deadline, only the **total demand** is revealed, by Zama's threshold KMS with a proof checked on-chain. The token then launches on **Flap Pool Launch**, everyone pays the same price, and oversubscribed buyers get their unfilled amount back as an encrypted transfer.
+Bots can't snipe what they can't see. Buyers commit **encrypted** cUSDCMock bids (Zama FHE). After the deadline, only the **total demand** is revealed, by Zama's threshold KMS with a proof checked on-chain. The token then launches on **Flap Pool Launch**, everyone pays the same price, no wallet can bid past the seller's public limit, and oversubscribed buyers get their unfilled amount back as an encrypted transfer.
 
 BNB Privacy Hackathon entry, Zama (Confidential Onchain Finance) and Flap (Privacy-Powered Token Launches) tracks.
 
@@ -15,7 +15,9 @@ BNB Privacy Hackathon entry, Zama (Confidential Onchain Finance) and Flap (Priva
 ## Status
 - ✅ Phase 1: assumptions verified on BSC testnet (`docs/PHASE1_VERIFICATION.md`)
 - ✅ Gate 2A: 21/21 tests, including the full flow against the **live** Flap Portal and **live** cUSDCMock on a fork (`docs/TEST_RESULTS.md`)
-- ⏳ Gate 2B: live BSC testnet run with real KMS decryption (`docs/TESTNET_PROOF.md`)
+- ✅ Batch 1, live on BSC testnet: encrypted bids, close, KMS reveal and encrypted refunds (`docs/LIVE_PROOF_BATCH1.md`)
+- ✅ Limit per wallet, applied to encrypted bids: 27/27 tests pass, not on the live chain yet
+- ⏳ Batch 2, live on BSC testnet: Flap launch and token claims (`docs/TESTNET_PROOF.md`)
 
 - ✅ Web app (`web/`): works without a wallet; the proof banner stays "pending" until `docs/LIVE_PROOF.md` holds real transaction hashes
 

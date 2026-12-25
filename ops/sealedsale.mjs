@@ -5,17 +5,17 @@
 //   node sealedsale.mjs preflight [handle]   zero-cost: real KMS proof for an existing public handle,
 //                                            checked with FHE.checkSignatures in a deployless eth_call
 //   node sealedsale.mjs encrypt-check        zero-cost: real relayer input proof for an euint64
-//   node sealedsale.mjs buyers               create buyer-a / buyer-b test keys (addresses only are shown)
+//   node sealedsale.mjs buyers               create buyer-a, buyer-b and buyer-c test keys (addresses only are shown)
 //   node sealedsale.mjs balances             tBNB of deployer and buyers
 //   node sealedsale.mjs fund-buyers [tbnb]   deployer -> each buyer, gas money only (default 0.01)
 //   (deploy: forge script script/Deploy.s.sol, see contracts/script/Deploy.s.sol)
-//   node sealedsale.mjs bid <a|b> <usdc>     mint USDCMock, wrap to cUSDCMock, set operator, encrypt, bid
+//   node sealedsale.mjs bid <a|b|c> <usdc>   load the fixed amount of cUSDCMock, set operator, encrypt, bid
 //   node sealedsale.mjs close                after endTime; marks the encrypted total publicly decryptable
 //   node sealedsale.mjs reveal               relayer proof for the total -> revealTotal
 //   node sealedsale.mjs launch               launchOnFlap (live Flap Portal)
-//   node sealedsale.mjs request-claim <a|b>  marks the buyer's allocation decryptable (+ encrypted refund)
-//   node sealedsale.mjs claim <a|b>          relayer proof for the allocation -> claim
-//   node sealedsale.mjs refund <a|b>         failed sale: the buyer's whole bid back as an encrypted transfer
+//   node sealedsale.mjs request-claim <a|b|c> marks the buyer's allocation decryptable (+ encrypted refund)
+//   node sealedsale.mjs claim <a|b|c>        relayer proof for the allocation -> claim
+//   node sealedsale.mjs refund <a|b|c>       failed sale: the buyer's whole bid back as an encrypted transfer
 //   node sealedsale.mjs withdraw-reserve     failed sale: the pool deposit back to the deployer
 //   node sealedsale.mjs proof                rewrite docs/LIVE_PROOF.md from the recorded transactions
 //   node sealedsale.mjs status               sale state, handles, token, pool
@@ -105,7 +105,7 @@ function loadAccount(name) {
   const j = JSON.parse(readFileSync(f, "utf8"));
   return privateKeyToAccount((Array.isArray(j) ? j[0] : j).private_key);
 }
-const who = (x) => ({ a: "buyer-a", b: "buyer-b", deployer: "deployer" })[x] ?? (() => { throw new Error(`unknown wallet ${x}`); })();
+const who = (x) => ({ a: "buyer-a", b: "buyer-b", c: "buyer-c", deployer: "deployer" })[x] ?? (() => { throw new Error(`unknown wallet ${x}`); })();
 
 function state() { return existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { txs: [] }; }
 function saveState(s) { writeFileSync(STATE, JSON.stringify(s, null, 2) + "\n"); }
@@ -171,7 +171,7 @@ async function encryptCheck() {
 
 async function buyers() {
   mkdirSync(KEYDIR, { recursive: true, mode: 0o700 });
-  for (const n of ["buyer-a", "buyer-b"]) {
+  for (const n of ["buyer-a", "buyer-b", "buyer-c"]) {
     const f = `${KEYDIR}/${n}.json`;
     if (!existsSync(f)) {
       const pk = generatePrivateKey();
@@ -182,7 +182,7 @@ async function buyers() {
 }
 
 async function balances() {
-  for (const n of ["deployer", "buyer-a", "buyer-b"]) {
+  for (const n of ["deployer", "buyer-a", "buyer-b", "buyer-c"]) {
     if (!existsSync(`${KEYDIR}/${n}.json`)) continue;
     const a = loadAccount(n).address;
     console.log(n.padEnd(8), a, formatEther(await publicClient.getBalance({ address: a })), "tBNB");
@@ -193,7 +193,7 @@ async function fundBuyers() {
   const amount = parseEther(process.argv[3] ?? "0.01");
   const dep = loadAccount("deployer");
   const wallet = createWalletClient({ account: dep, chain, transport: http(RPC) });
-  for (const n of ["buyer-a", "buyer-b"]) {
+  for (const n of ["buyer-a", "buyer-b", "buyer-c"]) {
     const to = loadAccount(n).address;
     const hash = await wallet.sendTransaction({ to, value: amount });
     const rc = await publicClient.waitForTransactionReceipt({ hash });
@@ -205,14 +205,16 @@ async function fundBuyers() {
 async function bid() {
   const name = who(process.argv[3]);
   const amount = BigInt(Math.round(Number(process.argv[4]) * 1e6)); // 6 decimals
-  if (!(amount > 0n)) throw new Error("usage: bid <a|b> <usdc amount>");
+  if (!(amount > 0n)) throw new Error("usage: bid <a|b|c> <usdc amount>");
   const acct = loadAccount(name);
   const sale = saleAddress();
-  await send(`${name} mint USDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "mint", args: [acct.address, amount] });
+  // Wrapping is public, so every bidder loads the same amount: the wallet limit, or the cap when there is none.
+  const load = (await read("maxBidPerWallet")) || (await read("cap"));
+  await send(`${name} mint USDCMock`, acct, { address: USDC, abi: ERC20_ABI, functionName: "mint", args: [acct.address, load] });
   const sdk = sdkFor(acct);
   const cusdc = sdk.createWrappedToken(CUSDC);
   let approval;
-  const wrap = await cusdc.shield(amount, { onApprovalSubmitted: (hash) => { approval = hash; } }).finally(() => approval && record(`${name} approve cUSDCMock`, acct, approval));
+  const wrap = await cusdc.shield(load, { onApprovalSubmitted: (hash) => { approval = hash; } }).finally(() => approval && record(`${name} approve cUSDCMock`, acct, approval));
   await record(`${name} wrap to cUSDCMock`, acct, wrap.txHash);
   if (!(await cusdc.isOperator(acct.address, sale))) {
     const op = await cusdc.setOperator(sale, Math.floor(Date.now() / 1000) + 2 * 86400);
@@ -269,7 +271,7 @@ async function withdrawReserve() {
 async function status() {
   const sale = saleAddress();
   const out = { sale, stage: STAGES[await read("stage")], bidders: await read("bidderCount"), endTime: new Date(Number(await read("endTime")) * 1000).toISOString() };
-  for (const f of ["totalDemand", "token", "pool", "liquidityReserve"]) out[f] = String(await read(f));
+  for (const f of ["maxBidPerWallet", "totalDemand", "token", "pool", "liquidityReserve"]) out[f] = String(await read(f));
   out.totalDemandHandle = await read("totalDemandHandle");
   console.log(out);
 }

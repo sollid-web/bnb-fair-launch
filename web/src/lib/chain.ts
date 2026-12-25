@@ -1,4 +1,4 @@
-import { createPublicClient, formatEther, formatUnits, http, parseAbi, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, createPublicClient, formatEther, formatUnits, http, parseAbi, type Address, type Hex } from "viem";
 import { bscTestnet } from "viem/chains";
 import { saleAbi } from "./saleAbi";
 
@@ -25,6 +25,8 @@ export type SaleSettings = {
   cap: bigint;
   minRaise: bigint;
   minBidders: number;
+  /** Most one wallet can bid in total. 0 = no limit. */
+  maxBid: bigint;
   saleSupply: bigint;
   poolSupply: bigint;
   reserve: bigint;
@@ -35,6 +37,7 @@ export const PLANNED: SaleSettings = {
   cap: 200_000_000n,
   minRaise: 100_000_000n,
   minBidders: 2,
+  maxBid: 100_000_000n,
   saleSupply: 200_000n * 10n ** 18n,
   poolSupply: 800_000n * 10n ** 18n,
   reserve: 1_600_000_000_000_000_000n,
@@ -62,10 +65,15 @@ export async function readPortal(): Promise<PortalState> {
 
 export async function readSale(address: Address): Promise<SaleState> {
   const c = { address, abi: saleAbi } as const;
-  const [cap, minRaise, minBidders, saleSupply, poolSupply, reserve, stage, endTime, bidders, totalDemand, token, pool] = await Promise.all([
+  const [cap, minRaise, minBidders, maxBid, saleSupply, poolSupply, reserve, stage, endTime, bidders, totalDemand, token, pool] = await Promise.all([
     publicClient.readContract({ ...c, functionName: "cap" }),
     publicClient.readContract({ ...c, functionName: "minRaise" }),
     publicClient.readContract({ ...c, functionName: "minBidders" }),
+    publicClient.readContract({ ...c, functionName: "maxBidPerWallet" }).catch((e) => {
+      // The Batch 1 sale was deployed before this setting existed, so it has no limit.
+      if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return 0n;
+      throw e;
+    }),
     publicClient.readContract({ ...c, functionName: "saleSupply" }),
     publicClient.readContract({ ...c, functionName: "poolSupply" }),
     publicClient.readContract({ ...c, functionName: "liquidityReserve" }),
@@ -76,7 +84,7 @@ export async function readSale(address: Address): Promise<SaleState> {
     publicClient.readContract({ ...c, functionName: "token" }),
     publicClient.readContract({ ...c, functionName: "pool" }),
   ]);
-  return { cap, minRaise, minBidders, saleSupply, poolSupply, reserve, stage: STAGES[stage], endTime: Number(endTime), bidders, totalDemand, token, pool };
+  return { cap, minRaise, minBidders, maxBid, saleSupply, poolSupply, reserve, stage: STAGES[stage], endTime: Number(endTime), bidders, totalDemand, token, pool };
 }
 
 export type BuyerState = { bidHandle: Hex; requested: boolean; claimed: boolean; refunded: boolean };
@@ -90,6 +98,15 @@ export async function readBuyer(sale: Address, buyer: Address): Promise<BuyerSta
     publicClient.readContract({ ...c, functionName: "refunded" }),
   ]);
   return { bidHandle, requested, claimed, refunded };
+}
+
+/**
+ * cUSDC to load before a bid. Wrapping is public, so loading the exact bid would give it away. Everyone loads the
+ * same amount instead: the wallet limit, or the sale cap when there is no limit (in whole multiples for bigger bids).
+ */
+export function loadAmount(s: SaleSettings, bid: bigint) {
+  const unit = s.maxBid || s.cap;
+  return ((bid + unit - 1n) / unit) * unit;
 }
 
 /** Flap's published creation floor, in 18-decimal USD: $750 x total supply / tokens in the pool. */

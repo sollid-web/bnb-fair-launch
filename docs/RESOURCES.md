@@ -22,6 +22,8 @@ Every submission needs: **codebase link, app website, X post, video pitch**.
 | `github.com/flap-sh/FlapPoolLaunchVaultExample` | `LauncherBase`, `LauncherFactoryBase`, **`MintLauncher`** (raise → launch via Portal → pro-rata claim), fork tests against the live Portal on BSC testnet |
 | Zama registry (`zama-ai/protocol-registry/testnet.json`) | BSC testnet: **cUSDCMock `0xbD875FBC6048461f703691793049Da082CeF9e78`** (6 decimals), ACL, KMS verifier, wrappers registry |
 | Token registry cross-check | Checked live on 2026-12-23 at block 150,145,673: `getConfidentialTokenAddress(USDCMock)` on Zama's BSC testnet wrappers registry `0x84c5B9669b1BA109D31096c64AFEF1473Ac4Db43` returns `(true, 0xbD875FBC6048461f703691793049Da082CeF9e78)`, the same cUSDCMock address SealedSale uses |
+| Official AI skills | `zama-ai/skills`, `flap-sh/flap-skills`, `bnb-chain/bnbchain-skills`, read 2026-12-25. Zama's covers our contract and client rules. Flap's covers ordinary launches, not Pool Launch. BNB Chain's is about AI agents |
+| Flap test USD `0x190C989D5665a0e404B444b53CAE9AbCfb600157` | 18 decimals, open `mint(address,uint256)`. The live Portal accepts it as a pool currency at $1 (`launchQuoteConfig(0, token)` = `(true, 1e18)`, checked 2026-12-25). USDCMock is not accepted |
 
 ## BSC testnet (chain 97) addresses
 - Flap Direct Launch Portal (Hub): `0x000042108465206185A077Edc3F3fd2b49060000`
@@ -34,4 +36,4 @@ Every submission needs: **codebase link, app website, X post, video pitch**.
 2. **Flap quote token:** only enabled `(DIRECT_V2_POOL_TAX, quote)` pairs launch; native BNB is the safe choice.
 3. **Four.meme:** the OpenFour Builder Guide is a Notion page (not reachable from this environment); read it in a browser. Track deadline "pending".
 4. **Zama office hours:** Tue Dec 22 2026, 10:00 UTC (https://luma.com/zama-bnb-workshop).
-5. Can one project enter several tracks? Not stated. Ask in the BNB Hack Telegram/Discord.
+5. Can one project enter several tracks? Not stated on the HackQuest page (re-read 2026-12-25; it says "Choose a partner track"). The organizers have not answered.

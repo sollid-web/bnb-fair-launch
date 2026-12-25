@@ -62,6 +62,8 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     uint64 public immutable minRaise;
     /// @notice Minimum number of distinct buyers before the total may be revealed (small crowds would leak).
     uint32 public immutable minBidders;
+    /// @notice Most one wallet can bid in total, in payment-token base units. 0 = no limit. Public before bidding.
+    uint64 public immutable maxBidPerWallet;
     uint64 public immutable endTime;
     /// @notice Tokens (18 decimals) reserved for buyers. Unsold tokens are burned at launch.
     uint256 public immutable saleSupply;
@@ -124,6 +126,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         uint64 cap;
         uint64 minRaise;
         uint32 minBidders;
+        uint64 maxBidPerWallet; // payment-token base units; 0 = no limit
         uint64 duration;
         uint256 saleSupply;
         uint256 poolSupply;
@@ -153,6 +156,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
         cap = p.cap;
         minRaise = p.minRaise;
         minBidders = p.minBidders;
+        maxBidPerWallet = p.maxBidPerWallet;
         endTime = uint64(block.timestamp) + p.duration;
         saleSupply = p.saleSupply;
         poolSupply = p.poolSupply;
@@ -174,15 +178,24 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     ///         before the sale settles.
     /// @dev ERC-7984 moves an encrypted zero instead of reverting when the balance is short, so the bid is
     ///      credited with the amount ACTUALLY transferred, never the amount requested.
+    ///      With a per-wallet limit, only the part that fits is pulled and the rest never leaves the wallet. The
+    ///      check runs on encrypted values and never reverts, so it does not reveal who reached the limit.
+    ///      One person can still use several wallets: this limits wallets, not people.
     function bid(externalEuint64 encryptedAmount, bytes calldata inputProof) external nonReentrant {
         if (stage != Stage.Open) revert WrongStage(Stage.Open, stage);
         if (block.timestamp >= endTime) revert SaleEnded();
 
         euint64 amount = FHE.fromExternal(encryptedAmount, inputProof);
+        euint64 previous = _bids[msg.sender];
+        if (maxBidPerWallet != 0) {
+            // `previous` never exceeds the limit, so the subtraction cannot wrap.
+            amount = FHE.isInitialized(previous)
+                ? FHE.min(amount, FHE.sub(maxBidPerWallet, previous))
+                : FHE.min(amount, maxBidPerWallet);
+        }
         FHE.allowTransient(amount, address(paymentToken));
         euint64 received = paymentToken.confidentialTransferFrom(msg.sender, address(this), amount);
 
-        euint64 previous = _bids[msg.sender];
         euint64 updated;
         if (FHE.isInitialized(previous)) {
             updated = FHE.add(previous, received);

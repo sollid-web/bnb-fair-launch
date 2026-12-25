@@ -81,8 +81,9 @@ export function PrivacyMatrix() {
         </table>
       </div>
       <p className="note">
-        Two limits. Once a bidder claims, anyone can work out their bid from their public token amount. And someone could add empty
-        bids to reach the minimum number of bidders, which can expose a lone real bid as the total.
+        Three limits. Once a bidder claims, anyone can work out their bid from their public token amount. And someone could add empty
+        bids to reach the minimum number of bidders, which can expose a lone real bid as the total. And a limit per
+        wallet does not stop one person from using several wallets.
       </p>
     </section>
   );

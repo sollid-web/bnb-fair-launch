@@ -1,6 +1,84 @@
 // Generated from contracts/out/SealedSale.sol/SealedSale.json. Do not edit by hand.
 export const saleAbi = [
   {
+    "type": "constructor",
+    "inputs": [
+      {
+        "name": "p",
+        "type": "tuple",
+        "internalType": "struct SealedSale.Params",
+        "components": [
+          {
+            "name": "paymentToken",
+            "type": "address",
+            "internalType": "contract IERC7984"
+          },
+          {
+            "name": "portal",
+            "type": "address",
+            "internalType": "contract IPortal"
+          },
+          {
+            "name": "cap",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "minRaise",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "minBidders",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "maxBidPerWallet",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "duration",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "saleSupply",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "poolSupply",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "internalType": "string"
+          },
+          {
+            "name": "symbol",
+            "type": "string",
+            "internalType": "string"
+          },
+          {
+            "name": "meta",
+            "type": "string",
+            "internalType": "string"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "payable"
+  },
+  {
     "type": "function",
     "name": "ALLOC_SCALE",
     "inputs": [],
@@ -292,6 +370,19 @@ export const saleAbi = [
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "maxBidPerWallet",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"

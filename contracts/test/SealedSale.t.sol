@@ -44,17 +44,22 @@ contract SealedSaleTest is TestFhevm {
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
-    function _deploySale(uint32 minBidders) internal returns (SealedSale s) {
+    function _deploySale(uint32 minBidders) internal returns (SealedSale) {
+        return _deploySale(minBidders, 0); // 0 = no per-wallet limit
+    }
+
+    function _deploySale(uint32 minBidders, uint64 maxBidPerWallet) internal returns (SealedSale s) {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: IERC7984(address(usdc)),
             portal: IPortal(address(portal)),
             cap: CAP,
             minRaise: MIN_RAISE,
             minBidders: minBidders,
+            maxBidPerWallet: maxBidPerWallet,
             duration: 1 days,
             saleSupply: SALE_SUPPLY,
             poolSupply: POOL_SUPPLY,
-            salt: keccak256(abi.encode("salt", minBidders, block.timestamp)),
+            salt: keccak256(abi.encode("salt", minBidders, maxBidPerWallet, block.timestamp)),
             name: "Sealed Meme",
             symbol: "SEAL",
             meta: ""
@@ -440,6 +445,75 @@ contract SealedSaleTest is TestFhevm {
     }
 
 
+    // ── per-wallet limit, applied while the bid stays encrypted ─────────────
+
+    uint64 constant LIMIT = 400e6;
+
+    function test_limit_whaleGetsTheSameShareAsEveryoneAtTheLimit() public {
+        sale = _deploySale(2, LIMIT);
+        _fundAndApprove(alice, 5_000e6);
+        _fundAndApprove(bob, LIMIT);
+        _fundAndApprove(carol, LIMIT);
+        _bid(alice, 5_000e6); // the whale
+        _bid(bob, LIMIT);
+        _bid(carol, LIMIT);
+
+        assertEq(decrypt(sale.bidHandle(alice.addr), address(sale), alice.key), LIMIT, "bid cut to the limit");
+        assertEq(_balance(alice), 5_000e6 - LIMIT, "the rest never left the wallet");
+        assertEq(_closeAndReveal(), 3 * LIMIT);
+        sale.launchOnFlap();
+        uint256 whale = _claim(alice);
+        assertEq(whale, _claim(bob));
+        assertEq(whale, _claim(carol));
+        assertApproxEqAbs(whale, SALE_SUPPLY / 3, 1e12);
+    }
+
+    function test_limit_topUpsCannotPassIt() public {
+        sale = _deploySale(2, LIMIT);
+        _fundAndApprove(alice, 1_000e6);
+        _bid(alice, 300e6);
+        _bid(alice, 300e6); // only 100 fits
+        assertEq(decrypt(sale.bidHandle(alice.addr), address(sale), alice.key), LIMIT);
+        assertEq(_balance(alice), 600e6);
+        _bid(alice, type(uint64).max); // nothing fits, nothing wraps around
+        assertEq(decrypt(sale.bidHandle(alice.addr), address(sale), alice.key), LIMIT);
+        assertEq(_balance(alice), 600e6);
+        assertEq(sale.bidderCount(), 1);
+    }
+
+    function test_limit_bidsAtOrBelowItAreUntouched() public {
+        sale = _deploySale(2, LIMIT);
+        _fundAndApprove(alice, LIMIT);
+        _fundAndApprove(bob, 1);
+        _bid(alice, LIMIT);
+        _bid(bob, 1);
+        assertEq(decrypt(sale.bidHandle(alice.addr), address(sale), alice.key), LIMIT);
+        assertEq(decrypt(sale.bidHandle(bob.addr), address(sale), bob.key), 1);
+    }
+
+    function test_limit_failedSaleRefundsExactlyWhatWasTaken() public {
+        sale = _deploySale(2, LIMIT);
+        _fundAndApprove(alice, 5_000e6);
+        _fundAndApprove(bob, 50e6);
+        _bid(alice, 5_000e6);
+        _bid(bob, 50e6);
+        assertEq(_closeAndReveal(), 450e6); // below MIN_RAISE
+        vm.prank(alice.addr);
+        sale.refund();
+        assertEq(_balance(alice), 5_000e6);
+    }
+
+    function test_limit_nobodyElseCanTellWhoReachedIt() public {
+        sale = _deploySale(2, LIMIT);
+        _fundAndApprove(alice, 5_000e6);
+        _bid(alice, 5_000e6);
+        euint64 h = sale.bidHandle(alice.addr);
+        vm.expectRevert();
+        this.decryptAs(h, creator.key);
+        vm.expectRevert();
+        this.decryptAs(h, bob.key);
+    }
+
     // ── 8. live-chain HCU budget (BSC testnet HCULimit: 20,000,000 per tx, 5,000,000 depth) ─────────
 
     uint256 constant LIVE_MAX_HCU_PER_TX = 20_000_000;
@@ -453,6 +527,7 @@ contract SealedSaleTest is TestFhevm {
     }
 
     function test_hcuEveryFheCallFitsLiveCaps() public {
+        sale = _deploySale(2, 1_200e6); // the limit adds work to every bid, so measure with it on
         _fundAndApprove(alice, 1_200e6);
         _fundAndApprove(bob, 800e6);
 

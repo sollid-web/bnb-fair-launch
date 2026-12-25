@@ -103,6 +103,7 @@ export function Console({ sale }: { sale: Address | null }) {
               <Fact name="Sale cap">{fmtUsdc(settings.cap)}</Fact>
               <Fact name="Minimum raise">{fmtUsdc(settings.minRaise)}</Fact>
               <Fact name="Minimum bidders">{settings.minBidders}</Fact>
+              <Fact name="Most one wallet can bid">{settings.maxBid ? fmtUsdc(settings.maxBid) : "No limit"}</Fact>
               <Fact name="Tokens for sale">{fmtTokens(settings.saleSupply)}</Fact>
               {state && (
                 <>

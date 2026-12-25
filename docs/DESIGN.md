@@ -8,6 +8,7 @@ Contract: `contracts/src/SealedSale.sol`. Tests: `contracts/test/`. Results: `do
 - Each buyer's spend is an encrypted cUSDCMock amount (ERC-7984).
 - If total demand > cap, every buyer is filled pro-rata at the same price.
 - If total demand is between `minRaise` and `cap`, everyone is filled 100% and unsold sale tokens are burned.
+- Optional limit per wallet (`maxBidPerWallet`, 0 = none), public before bidding. The contract applies it with `FHE.min` while the bid is encrypted. Only the part that fits is taken, the call never reverts because of it, and nobody else can tell who reached it.
 - Below `minRaise`, or with fewer than `minBidders` buyers, the sale fails and everyone gets a full encrypted refund.
 
 ## Who can see what
@@ -19,9 +20,11 @@ Contract: `contracts/src/SealedSale.sol`. Tests: `contracts/test/`. Results: `do
 | Token allocation | n/a | Public when that buyer claims (launched token is a public ERC-20) | Everyone |
 | Addresses, timing, bidder count | Public | Public | Everyone |
 
-### Two caveats stated precisely (no hand-waving)
+### Four caveats stated precisely (no hand-waving)
 1. **A refund is not decrypted, but it can be derived once the buyer claims.** When oversubscribed, allocation ∝ bid. So the public allocation plus the public total reveal the bid, and the refund, at claim time. What FHE buys us is that nothing is visible **before launch**, which is when sniping and copy-trading happen. Hiding post-launch holdings would need a confidential wrapper of the launched token; that's out of scope.
 2. **`minBidders` cannot stop sybils.** Bids may be encrypted zeros (indistinguishable on-chain), so an attacker can add zero-bid wallets to reach `minBidders` and get a lone real bid revealed as the total. `minBidders` only protects against accidentally small crowds.
+3. **The limit is per wallet, not per person.** Someone can split a large bid across several wallets. Stopping that needs identity checks, which we don't have.
+4. **Loading cUSDC is public.** Wrapping USDC shows its amount. In Batch 1 our site wrapped exactly the bid, which gave the bid away. The site and the operator script now wrap the same amount for every bidder: the wallet limit, or the sale cap when there is no limit. Without a limit, a bid above the cap wraps a whole multiple of it, so its rough size shows. Someone who wraps their own amount and calls the contract directly can still give their bid away.
 
 ## Decryption (why some flows are two transactions)
 Zama decryption is asynchronous: a handle is marked publicly decryptable in tx 1, the value and KMS proof are fetched off-chain from `relayer.testnet.zama.org`, and they are submitted in tx 2. So the requested flows map to:

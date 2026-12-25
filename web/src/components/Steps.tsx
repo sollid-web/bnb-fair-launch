@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { parseUnits, type Hex } from "viem";
-import { CUSDC, EXPLORER, fmtTokens, fmtUsdc, publicClient, short, STAGES, USDC, usdcAbi, ZERO_HANDLE, type Stage } from "@/lib/chain";
+import { CUSDC, EXPLORER, fmtTokens, fmtUsdc, loadAmount, publicClient, short, STAGES, USDC, usdcAbi, ZERO_HANDLE, type Stage } from "@/lib/chain";
 import { cusdcFor, decryptOwnBid, encryptBid, encryptTestBid, fetchKmsProof, type EncryptedBid } from "@/lib/fhe";
 import { saleAbi } from "@/lib/saleAbi";
 import { explain, send } from "@/lib/wallet";
@@ -45,7 +45,7 @@ const readHandle = (sale: Hex, fn: "totalDemandHandle") => publicClient.readCont
 
 export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
   const { run, busy, status } = useAction(refresh);
-  const [text, setText] = useState("120");
+  const [text, setText] = useState("80");
   const [sealed, setSealed] = useState<EncryptedBid & { amount: bigint; submitted?: Hex }>();
   const [own, setOwn] = useState<bigint>();
   const [invalid, setInvalid] = useState<string>();
@@ -57,9 +57,13 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       setInvalid("Enter an amount above 0, with up to 6 decimals.");
       return;
     }
+    const amount = parseUnits(text, 6);
+    if (open && state.maxBid && amount > state.maxBid) {
+      setInvalid(`Enter ${fmtUsdc(state.maxBid)} or less. That is the most one wallet can bid in this sale.`);
+      return;
+    }
     setInvalid(undefined);
     setSealed(undefined);
-    const amount = parseUnits(text, 6);
     void run(async (say) => {
       if (!open || !sale) {
         say("Encrypting in your browser and getting Zama’s input proof. The first time can take 20 seconds or more.");
@@ -68,11 +72,12 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       }
       say("Connecting your wallet");
       const w = await needWallet();
-      say("1 of 5: minting free test USDC. Confirm in your wallet.");
-      await send(w, { address: USDC, abi: usdcAbi, functionName: "mint", args: [w.address, amount] });
+      const load = loadAmount(state, amount);
+      say(`1 of 5: minting ${fmtUsdc(load).replace("cUSDC", "free test USDC")}. Confirm in your wallet.`);
+      await send(w, { address: USDC, abi: usdcAbi, functionName: "mint", args: [w.address, load] });
       say("2 of 5: allowing the test USDC to be wrapped. Confirm in your wallet.");
       const cusdc = await cusdcFor(w.client);
-      await cusdc.shield(amount, { onApprovalSubmitted: () => say("3 of 5: wrapping it into confidential cUSDC. Confirm in your wallet.") });
+      await cusdc.shield(load, { onApprovalSubmitted: () => say("3 of 5: wrapping it into confidential cUSDC. Confirm in your wallet.") });
       if (!(await cusdc.isOperator(w.address, sale))) {
         say("4 of 5: letting the sale collect your bid for the next 2 days. Confirm in your wallet.");
         await cusdc.setOperator(sale, Math.floor(Date.now() / 1000) + 172_800);
@@ -100,6 +105,14 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
           <button disabled={busy}>{open ? "Encrypt & submit bid" : "Encrypt a test bid"}</button>
         </div>
         <p id="amount-error" className="error">{invalid}</p>
+        {open && (
+          <p className="note">
+            {state.maxBid
+              ? `Loading cUSDC is public, so every bidder loads the same ${fmtUsdc(state.maxBid)}. It does not show your bid.`
+              : `Loading cUSDC is public, so it is done in steps of ${fmtUsdc(state.cap)}. It shows a rough size, not your bid.`}{" "}
+            What you don’t bid stays in your wallet.
+          </p>
+        )}
       </form>
       {status}
       {sealed && (

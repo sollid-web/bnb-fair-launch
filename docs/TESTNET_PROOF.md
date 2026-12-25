@@ -68,8 +68,9 @@ DEPLOYER_KEY=$(jq -r '.[0].private_key' ~/.sealedsale/deployer.json) \
   forge script script/Deploy.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast
 cd ../ops
 node sealedsale.mjs buyers && node sealedsale.mjs fund-buyers 0.01
-node sealedsale.mjs bid a 180      # oversubscribed on purpose: 180 + 120 > cap 200
-node sealedsale.mjs bid b 120
+node sealedsale.mjs bid a 1000     # above the 100 limit per wallet on purpose: only 100 counts
+node sealedsale.mjs bid b 100
+node sealedsale.mjs bid c 80       # 280 in total, above the 200 cap, so everyone gets a partial refund
 node sealedsale.mjs close          # after endTime (15 min)
 node sealedsale.mjs reveal
 node sealedsale.mjs launch

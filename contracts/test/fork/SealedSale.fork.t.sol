@@ -62,12 +62,17 @@ contract SealedSaleForkTest is TestFhevm {
     }
 
     function _deploy(uint64 minRaise) internal {
+        _deploy(minRaise, 0);
+    }
+
+    function _deploy(uint64 minRaise, uint64 maxBidPerWallet) internal {
         SealedSale.Params memory p = SealedSale.Params({
             paymentToken: CUSDC,
             portal: PORTAL,
             cap: CAP,
             minRaise: minRaise,
             minBidders: 2,
+            maxBidPerWallet: maxBidPerWallet,
             duration: 10 minutes,
             saleSupply: SALE_SUPPLY,
             poolSupply: 800_000 ether,
@@ -139,6 +144,22 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(_bal(alice), 120e6, "alice confidential refund");
         assertEq(_bal(bob), 80e6, "bob confidential refund");
         assertEq(IERC20(token).balanceOf(address(sale)), 0);
+    }
+
+    /// The Batch 2 shape: 100 cUSDC limit, and a whale that tries to bid 1,000.
+    function test_fork_walletLimit_whaleGetsOneThird() public {
+        _deploy(100e6, 100e6);
+        Account memory carol = makeAccount("fork-carol");
+        _onboardAndBid(alice, 1_000e6);
+        _onboardAndBid(bob, 100e6);
+        _onboardAndBid(carol, 100e6);
+        assertEq(_bal(alice), 900e6, "only the limit left the whale's wallet");
+
+        assertEq(_revealAndLaunch(), 300e6);
+        uint256 whale = _claim(alice);
+        assertEq(whale, _claim(bob));
+        assertEq(whale, _claim(carol));
+        assertApproxEqAbs(whale, SALE_SUPPLY / 3, 1e12);
     }
 
     function test_fork_undersubscribed_burnsUnsoldThroughTaxToken() public {
