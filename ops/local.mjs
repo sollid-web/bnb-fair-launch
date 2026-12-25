@@ -297,7 +297,7 @@ Ready. A ${minutes}-minute sale is open and another buyer has already bid.
 You don't need MetaMask: the site signs with a play wallet that only exists on this computer.
 Press Ctrl+C here to stop everything.
 `);
-  const next = spawn("npm", ["run", "dev"], {
+  const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", "3000"], {
     cwd: new URL("../web/", import.meta.url), stdio: "inherit",
     env: { ...process.env, NEXT_PUBLIC_LOCAL_RPC: RPC, NEXT_PUBLIC_LOCAL_KEY: a.private_key, LIVE_PROOF_FILE: PROOF.pathname },
   });
