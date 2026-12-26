@@ -1,58 +1,59 @@
-# Design: SealedSale (as built, Phase 2)
+# Design
 
-Contract: `contracts/src/SealedSale.sol`. Tests: `contracts/test/`. Results: `docs/TEST_RESULTS.md`.
+Contract: [`SealedSale.sol`](../contracts/src/SealedSale.sol). Results: [TEST_RESULTS.md](TEST_RESULTS.md).
 
-## Mechanism (one only)
-**Fixed-price sealed sale with pro-rata fill.**
-- Price = `cap / saleSupply`, public.
-- Each buyer's spend is an encrypted cUSDCMock amount (ERC-7984).
-- If total demand > cap, every buyer is filled pro-rata at the same price.
-- If total demand is between `minRaise` and `cap`, everyone is filled 100% and unsold sale tokens are burned.
-- Optional limit per wallet (`maxBidPerWallet`, 0 = none), public before bidding. The contract applies it with `FHE.min` while the bid is encrypted. Only the part that fits is taken, the call never reverts because of it, and nobody else can tell who reached it.
-- Below `minRaise`, or with fewer than `minBidders` buyers, the sale fails and everyone gets a full encrypted refund.
+## The sale
+- The price is public: `cap ÷ tokens for sale`.
+- If bids total more than the cap, each buyer pays `bid × cap ÷ total` and gets the rest back.
+- If bids total between the minimum and the cap, everyone is filled in full and unsold tokens are burned.
+- Below the minimum, or with too few bidders, the sale fails and everyone gets a full refund.
+- Each wallet has a public limit. The contract applies it while the bid is encrypted, so nobody else can tell who reached it.
 
-## Who can see what
-| Data | Before close | After close | Who can decrypt |
-|---|---|---|---|
-| A buyer's bid | Encrypted | Encrypted | **That buyer only** (`FHE.allow(bid, buyer)`). Creator, deployer, other buyers and the public have no ACL access. Tested in `test_onlyTheBuyerCanDecryptTheirBid` |
-| Running total | Encrypted, contract-only | **Public**, once | Zama KMS threshold decryption; accepted only with a KMS proof (`FHE.checkSignatures`) against the stored handle |
-| Refund (oversubscribed) | n/a | Sent as an **encrypted** ERC-7984 transfer, never decrypted on-chain | Buyer |
-| Token allocation | n/a | Public when that buyer claims (launched token is a public ERC-20) | Everyone |
-| Addresses, timing, bidder count | Public | Public | Everyone |
+Example with a cap of 200 cUSDC, a limit of 100 and 200,000 tokens for sale:
 
-### Four caveats stated precisely (no hand-waving)
-1. **A refund is not decrypted, but it can be derived once the buyer claims.** When oversubscribed, allocation ∝ bid. So the public allocation plus the public total reveal the bid, and the refund, at claim time. What FHE buys us is that nothing is visible **before launch**, which is when sniping and copy-trading happen. Hiding post-launch holdings would need a confidential wrapper of the launched token; that's out of scope.
-2. **`minBidders` cannot stop sybils.** Bids may be encrypted zeros (indistinguishable on-chain), so an attacker can add zero-bid wallets to reach `minBidders` and get a lone real bid revealed as the total. `minBidders` only protects against accidentally small crowds.
-3. **The limit is per wallet, not per person.** Someone can split a large bid across several wallets. Stopping that needs identity checks, which we don't have.
-4. **Loading cUSDC is public.** Wrapping USDC shows its amount. In Batch 1 our site wrapped exactly the bid, which gave the bid away. The site and the operator script now wrap the same amount for every bidder: the wallet limit, or the sale cap when there is no limit. Without a limit, a bid above the cap wraps a whole multiple of it, so its rough size shows. Someone who wraps their own amount and calls the contract directly can still give their bid away.
+| Buyer | Bid counted | Pays | Refund | Tokens |
+|---|---|---|---|---|
+| A bids 80 | 80 | 57.14 | 22.86 | 57,142.86 |
+| B tries 1,000 | 100 (wallet limit) | 71.43 | 28.57 | 71,428.57 |
+| C bids 100 | 100 | 71.43 | 28.57 | 71,428.57 |
 
-## Decryption (why some flows are two transactions)
-Zama decryption is asynchronous: a handle is marked publicly decryptable in tx 1, the value and KMS proof are fetched off-chain from `relayer.testnet.zama.org`, and they are submitted in tx 2. So the requested flows map to:
-
-| Requested flow | Calls | Who |
+## Steps
+| Step | Contract call | Who |
 |---|---|---|
-| 1. bid | `bid(encAmount, proof)` (after `cUSDCMock.setOperator(sale, until)`) | Buyer |
-| 2. close & reveal total | `close()` → off-chain public decrypt → `revealTotal(total, proof)` | Anyone |
-| 3. launch on Flap | `launchOnFlap()` | Anyone |
-| 4. claim & refund | `requestClaim()` (sends encrypted refund, marks allocation decryptable) → off-chain public decrypt → `claim(buyer, alloc, proof)` | Buyer, then anyone |
-| Failure | `refund()` (encrypted, full bid), `withdrawReserve()` (creator), `failAfterTimeout()` | Buyer / creator / anyone |
+| Bid | `bid(encryptedAmount, proof)`, after letting the sale collect cUSDCMock | Buyer |
+| Reveal | `close()`, then Zama's key network signs the total, then `revealTotal(total, proof)` | Anyone |
+| Launch | `launchOnFlap()` | Anyone |
+| Claim | `claim()` pays private tokens and the encrypted refund | Buyer |
+| Convert | `unwrap`, then Zama's key network signs the amount, then `finalizeUnwrap` | Buyer |
+| If the sale fails | `refund()`, `withdrawReserve()` | Buyer, seller |
+| If it is stuck for 7 days | `failAfterTimeout()`, which allows refunds | Anyone |
 
-## Liquidity is decoupled from settlement
-- The creator locks the pool deposit (`liquidityReserve`) **at deployment, before the first bid**. It can be native BNB or any ERC-20 the Portal accepts (`quoteToken`). On testnet we use Flap's test dollar `0x190C989D5665a0e404B444b53CAE9AbCfb600157`, which anyone can mint for free.
-- It must clear Flap's creation floor: $750 × totalSupply / poolToken (Flap docs). With 80% of the supply in the pool that is $937.50. We deposit 1,000. On a fork, 937 reverts, and after the timeout everyone gets their money back (`test_fork_usdPoolBelowFloor_everyoneGetsTheirMoneyBack`).
-- cUSDCMock proceeds (`min(total, cap)`, already public via the reveal) are paid to the creator as a **confidential transfer** and are never converted into pool liquidity.
-- The cUSDCMock sale price and the pool's opening price are therefore two independent, public numbers. The creator chooses both.
-- If the floor rises above the reserve before launch (e.g. the BNB price drops), `launchOnFlap()` reverts. After `SETTLEMENT_TIMEOUT` (7 days from close), anyone can fail the sale: buyers get full refunds and the creator gets the reserve back.
+Reveal and convert take two transactions because Zama decrypts outside the chain. The contract accepts only a result signed for the exact encrypted value it stored.
 
-## Flap integration
-- The sale contract locks its own salt in the constructor and calls the live Portal's `launchTaxTokenV2` as an ordinary caller. This needs **no Flap factory enablement**. It was proven on a fork of the live Portal v1.3.0 with no privileged calls.
-- Supply: `saleSupply` comes back to the sale via Flap's `IStrategy.initializeDistribution` callback (EXPLICIT distribution); `poolSupply` seeds the pool.
-- Optional later: a `LauncherFactory` wrapper so Flap can list it as a recorded Launcher. Not built: it adds no demo value until Flap enables it.
+## What is encrypted
+| Data | Who can decrypt it |
+|---|---|
+| A buyer's bid | That buyer. The seller, the deployer and other buyers have no access |
+| Running total | Nobody |
+| Final total | Everyone, once, after bidding closes |
+| Refund, and private token balance | That buyer |
+| Amount converted to public tokens | Everyone |
+| Addresses, timing and bidder count | Always public |
 
-## Demo fallback
-- **A. Pre-seeded live sale:** a full sale run on BSC testnet before submission, with every tx hash in `docs/TESTNET_PROOF.md`.
-- **B. Live run:** a fresh sale with a short window.
-- **C. Offline:** `forge test`, output in `docs/TEST_RESULTS.md`.
+## Limits
+1. **Converting everything reveals the bid.** A buyer's share is proportional to their bid, so their full public amount plus the public total gives the bid away.
+2. **Empty bids count.** They look like any other bid, so someone could add them to reach the minimum number of bidders and expose a lone real bid as the total.
+3. **The limit is per wallet, not per person.** Stopping several wallets would need identity checks.
+4. **Loading cUSDC is public.** Our site loads the same amount for every bidder, so it doesn't show the bid. Someone who loads their own amount and calls the contract directly can still give theirs away.
 
-## Out of scope
-Dutch or uniform-price discovery, confidential post-launch holdings, vaults/tax dividends, admin dashboards, vesting, Four.meme (until its requirements are supplied), mainnet.
+## Private tokens
+At launch the sold tokens go into an OpenZeppelin ERC-7984 wrapper, backed 1:1 by the public token. We added no logic to it. A small factory creates the wrapper, because both contracts together would exceed the contract size limit. The factory has no owner and holds no funds.
+
+## Flap launch
+- The seller locks the pool deposit when deploying, before the first bid. On testnet it is 1,000 of Flap's free test dollars.
+- Flap's minimum is $750 × total supply ÷ tokens in the pool. With 80% of the supply in the pool, that is $937.50.
+- The sale calls Flap's Portal directly and needs no special permission from Flap.
+- The money raised goes to the seller as a confidential transfer. It does not fund the pool, so the sale price and the pool's opening price are separate public numbers.
+
+## Path to mainnet
+Security audit, source verification, a real stablecoin with a confidential form on BNB Chain, and seller settings chosen per sale.

@@ -7,7 +7,7 @@ const body = Atkinson_Hyperlegible({ subsets: ["latin"], weight: ["400", "700"],
 
 export const metadata: Metadata = {
   title: "SealedSale",
-  description: "A token sale with encrypted bids that launches on Flap. BSC testnet.",
+  description: "A token sale where nobody can see your bid. Launches on Flap, on BSC testnet.",
 };
 export const viewport: Viewport = { themeColor: "#e8edf4" };
 

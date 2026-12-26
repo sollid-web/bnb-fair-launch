@@ -1,4 +1,4 @@
-import { BaseError, ContractFunctionRevertedError, createPublicClient, formatEther, formatUnits, http, parseAbi, zeroAddress, type Address, type Hex } from "viem";
+import { createPublicClient, formatEther, formatUnits, http, parseAbi, zeroAddress, type Address, type Hex } from "viem";
 import { bscTestnet } from "viem/chains";
 import { saleAbi } from "./saleAbi";
 
@@ -77,21 +77,14 @@ export async function readPortal(quote: Address): Promise<PortalState> {
   return { block, enabled, priceUsd, creationPaused: (flags & 1n) === 1n };
 }
 
-/** Settings added after earlier sales: Batch 1 had no wallet limit and a native tBNB pool, Batch 2 no private claims. */
-const orBefore = <T>(read: Promise<T>, before: T) =>
-  read.catch((e) => {
-    if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return before;
-    throw e;
-  });
-
 export async function readSale(address: Address): Promise<SaleState> {
   const c = { address, abi: saleAbi } as const;
   const [cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage, endTime, bidders, totalDemand, token, confidentialToken, pool] = await Promise.all([
     publicClient.readContract({ ...c, functionName: "cap" }),
     publicClient.readContract({ ...c, functionName: "minRaise" }),
     publicClient.readContract({ ...c, functionName: "minBidders" }),
-    orBefore(publicClient.readContract({ ...c, functionName: "maxBidPerWallet" }), 0n),
-    orBefore(publicClient.readContract({ ...c, functionName: "quoteToken" }), zeroAddress),
+    publicClient.readContract({ ...c, functionName: "maxBidPerWallet" }),
+    publicClient.readContract({ ...c, functionName: "quoteToken" }),
     publicClient.readContract({ ...c, functionName: "saleSupply" }),
     publicClient.readContract({ ...c, functionName: "poolSupply" }),
     publicClient.readContract({ ...c, functionName: "liquidityReserve" }),
@@ -100,7 +93,7 @@ export async function readSale(address: Address): Promise<SaleState> {
     publicClient.readContract({ ...c, functionName: "bidderCount" }),
     publicClient.readContract({ ...c, functionName: "totalDemand" }),
     publicClient.readContract({ ...c, functionName: "token" }),
-    orBefore(publicClient.readContract({ ...c, functionName: "confidentialToken" }), zeroAddress),
+    publicClient.readContract({ ...c, functionName: "confidentialToken" }),
     publicClient.readContract({ ...c, functionName: "pool" }),
   ]);
   return { cap, minRaise, minBidders, maxBid, quote, saleSupply, poolSupply, reserve, stage: STAGES[stage], endTime: Number(endTime), bidders, totalDemand, token, confidentialToken, pool };

@@ -422,7 +422,7 @@ contract SealedSale is ZamaMultiChainConfig, ReentrancyGuard, IStrategy {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Flap launch parameters (same shape proven in spikes/test/DirectLaunchFork.t.sol)
+    // Flap launch parameters
     // ─────────────────────────────────────────────────────────────────────────
 
     function _launchParams() internal view returns (IPortalTypes.CreateTaxTokenParams memory p) {

@@ -24,9 +24,9 @@ interface IERC20Balance {
     function balanceOf(address) external view returns (uint256);
 }
 
-/// Gate 2A fork test: the whole flow against the LIVE Flap Portal v1.3.0 and the LIVE cUSDCMock on a fork of
+/// Fork test: the whole flow against the LIVE Flap Portal v1.3.0 and the LIVE cUSDCMock on a fork of
 /// BSC testnet (chain 97). No privileged calls, no mocks. FHE runs on the fhevm-forge cleartext stack, which
-/// keeps the real Zama contracts' storage but registers test KMS signers (the live KMS is Gate 2B).
+/// keeps the real Zama contracts' storage but registers test KMS signers (only a live run uses the real ones).
 contract SealedSaleForkTest is TestFhevm {
     IPortal constant PORTAL = IPortal(0x000042108465206185A077Edc3F3fd2b49060000);
     IERC7984 constant CUSDC = IERC7984(0xbD875FBC6048461f703691793049Da082CeF9e78);
@@ -36,7 +36,7 @@ contract SealedSaleForkTest is TestFhevm {
     address constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
     uint64 constant CAP = 200e6;
-    /// Liquidity reserve; override with RESERVE_WEI to check the exact Gate 2B deploy value against the live floor.
+    /// Liquidity reserve; override with RESERVE_WEI to check the exact deploy value against the live floor.
     uint256 RESERVE;
     uint256 constant SALE_SUPPLY = 200_000 ether;
 
@@ -174,7 +174,7 @@ contract SealedSaleForkTest is TestFhevm {
         assertEq(IERC20(token).balanceOf(priv), 50_000 ether, "the rest still backs bob's private balance");
     }
 
-    /// The Batch 2 shape: 1,000 test USD pool, 100 cUSDC limit, and a whale that tries to bid 1,000.
+    /// The deployed settings: 1,000 test USD pool, 100 cUSDC limit, and a whale that tries to bid 1,000.
     function test_fork_walletLimit_whaleGetsOneThird() public {
         _deploy(100e6, 100e6, 1_000 ether);
         Account memory carol = makeAccount("fork-carol");

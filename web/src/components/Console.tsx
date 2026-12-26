@@ -94,13 +94,13 @@ export function Console({ sale }: { sale: Address | null }) {
 
   return (
     <section className="console">
-      <h2>Sale and launch</h2>
+      <h2>Try it</h2>
       {LOCAL_RPC && (
         <p className="note">This is a private copy of the testnet on your computer. Nothing here is live, and BscScan can’t show it.</p>
       )}
       <div className="columns">
         <aside>
-          <h3>{sale ? "Live sale settings" : "Settings for the first live sale"}</h3>
+          <h3>{sale ? "Live sale settings" : "Sale settings"}</h3>
           {settings ? (
             <dl>
               <Fact name="Token supply">{pct(settings.poolSupply)} to the Flap pool, {pct(settings.saleSupply)} to bidders</Fact>

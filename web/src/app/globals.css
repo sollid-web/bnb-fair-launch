@@ -27,11 +27,15 @@ a:hover { color: var(--tint); }
 :focus-visible { outline: 3px solid var(--tint); outline-offset: 2px; }
 section { margin-top: 2.75rem; }
 .top p { font-size: 1.2rem; }
+.top .lead { font: 1.6rem/1.25 var(--display), sans-serif; margin-top: 0.4rem; }
+.how-it-works { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem 1.5rem; margin: 1.4rem 0 0; padding: 0; list-style: none; }
+.how-it-works li { border-top: 3px solid var(--post); padding-top: 0.6rem; }
+.top .note { font-size: 0.95rem; margin-top: 1rem; }
 .note { color: var(--soft); font-size: 0.95rem; }
 .error { color: var(--bad); overflow-wrap: anywhere; }
 .error:empty { display: none; }
 
-.proof { margin-top: 1.5rem; padding: 1.25rem 1.5rem; background: var(--ink); color: #fff; border-radius: 4px; }
+.proof { margin-top: 2.75rem; padding: 1.25rem 1.5rem; background: var(--ink); color: #fff; border-radius: 4px; }
 .proof.pending { background: var(--sheet); color: var(--ink); border: 2px dashed var(--post); }
 .proof a:hover { color: var(--post); }
 .proof a { text-decoration-color: var(--post); }

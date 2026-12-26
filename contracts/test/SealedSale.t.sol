@@ -15,7 +15,7 @@ import {IPortal} from "src/flap/IPortal.sol";
 import {MockConfidentialToken} from "./mocks/MockConfidentialToken.sol";
 import {MockLaunchToken, MockPortal} from "./mocks/MockPortal.sol";
 
-/// Gate 2A unit tests: in-memory FHEVM stack, Flap Portal stand-in. The live-Portal path is in test/fork/.
+/// Unit tests: in-memory FHEVM stack, Flap Portal stand-in. The live-Portal path is in test/fork/.
 contract SealedSaleTest is TestFhevm {
     MockConfidentialToken usdc;
     MockPortal portal;
