@@ -282,8 +282,8 @@ async function web(minutes = "10") {
   if (!(Number(minutes) >= 1)) throw new Error("usage: node local.mjs web [minutes]");
   const op = await setUp();
   // Real chains make blocks all the time and keep real time. By default anvil does neither, and then permits signed in
-  // the browser are refused as "from the future".
-  await rpc("evm_setTime", Math.floor(Date.now() / 1000));
+  // the browser are refused as "from the future". The 10 seconds cover the time between blocks.
+  await rpc("evm_setTime", Math.floor(Date.now() / 1000) + 10);
   await newSale(op, Math.round(Number(minutes) * 60));
   await op.cmds.bid("c", "100");
   await rpc("evm_setIntervalMining", 1);

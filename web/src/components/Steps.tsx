@@ -46,10 +46,13 @@ const readHandle = (sale: Hex, fn: "totalDemandHandle") => publicClient.readCont
 export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
   const { run, busy, status } = useAction(refresh);
   const [text, setText] = useState("80");
-  const [sealed, setSealed] = useState<EncryptedBid & { amount: bigint; submitted?: Hex }>();
-  const [own, setOwn] = useState<bigint>();
+  const [sealed, setSealed] = useState<EncryptedBid & { amount: bigint; submitted?: Hex; added?: boolean }>();
+  const [read, setRead] = useState<{ handle: Hex; amount: bigint }>();
   const [invalid, setInvalid] = useState<string>();
   const open = state?.stage === "Open" && now < state.endTime;
+  const hasBid = !!buyer && buyer.bidHandle !== ZERO_HANDLE;
+  // Adding to a bid gives it a new handle, so an amount read earlier is never shown as current.
+  const own = read && read.handle === buyer?.bidHandle ? read.amount : undefined;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -72,6 +75,12 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       }
       say("Connecting your wallet");
       const w = await needWallet();
+      const before = await publicClient.readContract({ address: sale, abi: saleAbi, functionName: "bidHandle", args: [w.address] });
+      if (before !== ZERO_HANDLE && !hasBid) {
+        setInvalid("This wallet has already bid. Nothing was sent. To add this amount to that bid, press the button again.");
+        await refresh();
+        return;
+      }
       const load = loadAmount(state, amount);
       say(`1 of 5: minting ${fmtUsdc(load).replace("cUSDC", "free test USDC")}. Confirm in your wallet.`);
       await send(w, { address: USDC, abi: usdcAbi, functionName: "mint", args: [w.address, load] });
@@ -85,7 +94,8 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       say("5 of 5: encrypting your bid in this browser, then confirm in your wallet.");
       const bid = await encryptBid(w.client, w.address, sale, amount);
       const submitted = await send(w, { address: sale, abi: saleAbi, functionName: "bid", args: [bid.handle, bid.proof] });
-      setSealed({ ...bid, amount, submitted });
+      setSealed({ ...bid, amount, submitted, added: hasBid });
+      setText(""); // so a second press by mistake sends nothing
     });
   };
 
@@ -99,13 +109,19 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
             : "Bidding opens when the sale is deployed. Until then, encrypt a test bid with Zama’s live testnet service. No wallet is needed and nothing is sent on-chain."}
       </p>
       <form onSubmit={submit} noValidate>
-        <label htmlFor="amount">Bid amount in cUSDC</label>
+        <label htmlFor="amount">{open && hasBid ? "Amount to add to your bid, in cUSDC" : "Bid amount in cUSDC"}</label>
         <div className="row">
           <input id="amount" inputMode="decimal" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} aria-invalid={!!invalid} aria-describedby="amount-error" />
-          <button disabled={busy}>{open ? "Encrypt & submit bid" : "Encrypt a test bid"}</button>
+          <button disabled={busy}>{!open ? "Encrypt a test bid" : hasBid ? "Add to my bid" : "Encrypt & submit bid"}</button>
         </div>
         <p id="amount-error" className="error">{invalid}</p>
-        {open && (
+        {open && hasBid && (
+          <p className="note">
+            Your bid is in, so you don’t need to do anything else. A new amount is added to it
+            {state.maxBid ? `, up to ${fmtUsdc(state.maxBid)} in total. Anything above that stays in your wallet.` : "."}
+          </p>
+        )}
+        {open && !hasBid && (
           <p className="note">
             {state.maxBid
               ? `Loading cUSDC is public, so every bidder loads the same ${fmtUsdc(state.maxBid)}. It does not show your bid.`
@@ -118,7 +134,7 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
       {sealed && (
         <dl className="envelope">
           <div>
-            <dt>You see</dt>
+            <dt>{sealed.added ? "You asked to add" : "You see"}</dt>
             <dd>{fmtUsdc(sealed.amount)}</dd>
           </div>
           <div>
@@ -131,12 +147,12 @@ export function BidStep({ sale, state, now, buyer, needWallet, refresh }: Ctx) {
           </div>
         </dl>
       )}
-      {sale && buyer && buyer.bidHandle !== ZERO_HANDLE && (
+      {sale && buyer && hasBid && (
         <p>
           {own === undefined ? (
             <button className="quiet" disabled={busy} onClick={() => run(async (say) => {
               say("Sign the request in your wallet to decrypt your own bid. This is free.");
-              setOwn(await decryptOwn((await needWallet()).client, sale, buyer.bidHandle));
+              setRead({ handle: buyer.bidHandle, amount: await decryptOwn((await needWallet()).client, sale, buyer.bidHandle) });
             })}>Decrypt my bid</button>
           ) : (
             <>Your bid is {fmtUsdc(own)}. Only your wallet could decrypt this.</>
